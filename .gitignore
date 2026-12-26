@@ -1,0 +1,7 @@
+# Plano pessoal de desenvolvimento (não versionado)
+PLAN.md
+.venv/
+.env
+__pycache__/
+.pytest_cache/
+.ruff_cache/

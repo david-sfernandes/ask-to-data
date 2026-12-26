@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina no .env}
+    ports:
+      # Só aceita conexões desta máquina
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # A partir do Postgres 18, o volume fica em /var/lib/postgresql (sem /data)
+      - pgdata:/var/lib/postgresql
+      # Scripts executados só na primeira inicialização, com o volume vazio
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Via TCP: durante os scripts iniciais o Postgres só escuta no socket local
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
