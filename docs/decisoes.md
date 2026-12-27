@@ -154,3 +154,26 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
 - Colunas de quantidade (ex.: `solicitacoes` da Anatel): uma regra genérica no prompt manda somar em vez de contar linhas. Se não bastar, a evolução é um resumo do catálogo por LLM, com amostra de linhas.
 
 **Não faz (MVP):** resumir catálogos grandes. A ideia futura é um resumo por LLM ou deixar o usuário escolher colunas na interface.
+
+## 14. Validador por lista de permissões e executor como segunda camada (27/12/2026)
+
+**Contexto:** o SQL vem de um LLM, que pode errar ou ser induzido pela pergunta a gerar algo perigoso. O prompt não é proteção.
+
+**Decisão:** duas camadas independentes, em `src/ask_to_data/query/`.
+
+- **Validador** (`sqlglot`), por lista de permissões:
+  - uma instrução só, e ela é SELECT/UNION;
+  - nenhum nó que escreva, crie, trave ou mude a sessão em qualquer ponto da árvore (CTE com DELETE, `SELECT INTO`, `FOR UPDATE`);
+  - só funções e tipos de `CAST` listados (sem `pg_*`, `dblink`, `set_config`, `reg*`), e nenhuma função com schema;
+  - só tabelas do catálogo, conferidas por escopo, porque um nome de CTE fora do escopo dela é uma tabela real;
+  - só colunas existentes;
+  - `LIMIT` de 500 acrescentado ou reduzido.
+- **O SQL que vai ao banco é regenerado da árvore validada,** sem comentários. Assim o que roda é exatamente o que foi conferido, sem diferenças entre o parser do sqlglot e o do Postgres.
+- **Executor:** transação `READ ONLY` com `force_rollback` (nunca grava, nem em autocommit), `statement_timeout` próprio, no máximo `max_rows + 1` linhas lidas (para saber se truncou).
+- **Erros com tipo** (`QueryError.kind`), que decidem o caminho no grafo:
+  - `invalid` (coluna errada, sintaxe, divisão por zero): volta ao LLM com a mensagem;
+  - `security`, `timeout` e `infrastructure`: encerram.
+
+**Testes:** cerca de 60 tentativas de burla no validador. No executor, SQL de escrita enviado direto, sem passar pelo validador, inclusive com o usuário dono das tabelas: isso prova que a segunda camada segura sozinha. Um teste de mutação confirmou que tirar o `READ ONLY` quebra o teste.
+
+**Consequências:** uma função legítima fora da lista é recusada como `invalid` e o LLM tenta outra. A lista cresce conforme a avaliação mostrar necessidade.
