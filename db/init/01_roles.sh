@@ -30,28 +30,23 @@ CREATE ROLE :"ro_user"  LOGIN PASSWORD :'ro_password';
 
 GRANT CONNECT ON DATABASE :"db" TO :"app_user", :"ro_user";
 
--- 3. Schemas, ambos do usuário da aplicação.
---    app:      fontes, catálogo e log (o usuário de leitura não enxerga)
---    datasets: uma tabela por CSV importado
-CREATE SCHEMA app      AUTHORIZATION :"app_user";
-CREATE SCHEMA datasets AUTHORIZATION :"app_user";
+-- CREATE no banco = poder criar schemas. O importador cria um schema
+-- src_<fonte> por fonte de CSV (docs/decisoes.md, decisões 6 e 7).
+GRANT CREATE ON DATABASE :"db" TO :"app_user";
 
--- 4. Leitura só em datasets.
---    USAGE permite "entrar" no schema; o SELECT é dado tabela a tabela.
-GRANT USAGE ON SCHEMA datasets TO :"ro_user";
+-- 3. Schema dos metadados (fontes, importações, catálogo, log).
+--    As tabelas são criadas pelas migrações do Alembic, não aqui.
+--    O usuário de leitura não recebe nada neste schema.
+CREATE SCHEMA app AUTHORIZATION :"app_user";
 
---    As tabelas ainda não existem: vão nascer quando o app importar um CSV.
---    Esta regra diz: "toda tabela que app_user criar em datasets
---    já nasce com SELECT para ro_user".
-ALTER DEFAULT PRIVILEGES FOR ROLE :"app_user" IN SCHEMA datasets
-  GRANT SELECT ON TABLES TO :"ro_user";
+-- 4. Leitura nos dados importados: concedida pelo importador, schema a schema,
+--    no momento em que cria a fonte. Não usamos ALTER DEFAULT PRIVILEGES global
+--    porque ele também daria leitura nas tabelas novas de app (decisão 7).
 
--- 5. Padrões de sessão.
+-- 5. Padrões de sessão do usuário de leitura.
 --    Não são a proteção principal: o próprio usuário consegue mudá-los com SET.
---    O que impede a escrita são os GRANTs acima. Estes são uma camada extra.
+--    O que impede a escrita são os GRANTs. Estes são uma camada extra.
+--    O search_path é definido pelo executor, conforme a fonte ativa.
 ALTER ROLE :"ro_user" SET default_transaction_read_only = on;
 ALTER ROLE :"ro_user" SET statement_timeout = '10s';
-ALTER ROLE :"ro_user" SET search_path = datasets;
-
-ALTER ROLE :"app_user" SET search_path = app;
 SQL

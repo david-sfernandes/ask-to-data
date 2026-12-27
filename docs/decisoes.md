@@ -1,0 +1,119 @@
+# Decisões
+
+Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto e consequências.
+
+## 1. Dois usuários de banco: aplicação e somente leitura (26/12/2026)
+
+**Contexto:** o SQL que roda nas perguntas é gerado por um LLM. Mesmo com o validador, não dá para confiar 100% nele.
+
+**Decisão:**
+
+- `APP_DB_USER` é dono do schema `app` (fontes, catálogo, log) e dos schemas `src_*` (dados importados, decisão 6). Ele escreve.
+- `READONLY_DB_USER` só tem `USAGE` nos schemas `src_*` e `SELECT` nas tabelas deles, concedidos pelo importador (decisão 7). É esse usuário que executa o SQL gerado.
+- Acessos padrão de `PUBLIC` (conectar, tabelas temporárias, schema `public`) são revogados.
+- `default_transaction_read_only` e `statement_timeout` no usuário de leitura são camada extra; o próprio usuário pode alterá-los com `SET`. A proteção real são os `GRANT`.
+
+**Consequências:** defesa em profundidade: se o validador deixar passar um `DELETE`, o banco recusa. Os testes de `tests/test_csv_importer.py` provam isso mesmo com `default_transaction_read_only` desligado.
+
+## 2. Senhas só no `.env`, passadas como variáveis do psql (26/12/2026)
+
+**Contexto:** os scripts de `db/init` vão para o git.
+
+**Decisão:** `db/init/01_roles.sh` (e não `.sql`) lê as senhas do ambiente e as passa ao `psql` com `-v`, usando `:'senha'` e `:"nome"` no SQL. O `psql` faz as aspas e o escape.
+
+**Consequências:** nenhuma senha no repositório; uma senha com `'` não quebra nem injeta SQL.
+
+## 3. Importação de CSV: a aplicação decide os tipos, com pandas (26/12/2026)
+
+**Contexto:** a inferência padrão do `read_csv` erra em casos que importam aqui: zeros à esquerda (CEP, CPF), decimal brasileiro, datas `dd/mm/aaaa`, inteiros com vazios virando `float`. O CSV é secundário frente à conexão com banco, então a solução deve ser simples.
+
+**Decisão:**
+
+- Encoding: tentar UTF-8 e, se falhar, cp1252.
+- Separador: detectado pelo `csv.Sniffer` sobre o início do arquivo.
+- As linhas são separadas pelo módulo `csv` da biblioteca padrão (em C, trata aspas e quebras de linha em campos), não pelo `pd.read_csv`: este preenche com nulo uma linha com colunas a menos, e a regra de ignorar linhas quebradas não funcionaria.
+- Tudo entra como texto num DataFrame e é convertido coluna a coluna com funções vetorizadas do pandas (`to_numeric`, `to_datetime`), com `pyarrow` acelerando as operações de texto.
+- Cada tipo é testado antes em uma amostra de 100 valores não vazios; quem falha na amostra é descartado sem percorrer a coluna. Quem passa é conferido em todos os valores, então a amostra só muda a velocidade (de 13 s para 2 s em 81 mil linhas), nunca o resultado.
+- Convenção numérica definida **pelo separador do arquivo**: `;` significa decimal `,` e milhar `.` (formato brasileiro); qualquer outro, decimal `.` e sem milhar.
+- Para cada coluna, o primeiro tipo que converte **todos** os valores não vazios vence: `bigint` → `numeric` → `date` → `timestamp` → `text`.
+- Datas aceitas: `dd/mm/aaaa` e `aaaa-mm-dd`, com ou sem hora.
+- Valor com zero à esquerda seguido de dígito (CEP, CPF) impede os tipos numéricos; datas como `01/02/2025` continuam aceitas.
+- Valores vazios (ou só espaços) viram `NULL`.
+- Nomes de colunas normalizados: sem acento, minúsculas, `_` no lugar de espaços e símbolos; repetidos ganham sufixo.
+- Linhas com número de colunas errado são ignoradas e contadas.
+- Carga com `COPY` do psycopg em tabela criada pela aplicação, e não com `df.to_sql` (exigiria SQLAlchemy e deixaria o pandas escolher os tipos).
+
+**Limitações aceitas no MVP:**
+
+- CSV com números em formato internacional separado por `;` é lido errado (`1.5` vira `15`).
+- Datas `mm/dd/aaaa` não são reconhecidas: a coluna fica `text` (erro conservador, o dado não se perde).
+- Booleanos (`sim`/`não`) ficam `text`.
+
+**Evolução prevista:** prévia antes de importar, em que o usuário confere e corrige o tipo de cada coluna.
+
+## 4. Reimportar substitui a fonte inteira (26/12/2026)
+
+**Decisão:**
+
+- Reimportar uma fonte com o mesmo nome faz `DROP SCHEMA ... CASCADE` e recria tudo (schema, tabelas, permissões, dados) numa única transação. Para incluir ou trocar um arquivo, reenvia-se a fonte inteira.
+- Cada importação gera um registro em `app.source_imports` (versão 1, 2, 3...), com data, tamanho e, por arquivo, tabela, linhas, linhas ignoradas, encoding e separador. Só os dados da versão mais recente são guardados.
+- Descrições do catálogo não são preservadas entre importações.
+
+**Consequências:** o arquivo novo pode ter outras colunas. Quem consulta vê a versão antiga ou a nova, nunca uma pela metade; se a carga falhar no meio, a versão anterior continua (há teste para isso). Guardar os dados das versões antigas fica para depois do MVP.
+
+## 5. Tamanho máximo do CSV configurável (26/12/2026)
+
+**Decisão:** 50 MB por padrão, definido no `.env`, valendo para **a fonte inteira** (soma dos arquivos). O núcleo valida a soma; o `server.maxUploadSize` do Streamlit é por arquivo e serve só como primeira barreira.
+
+## 6. Fonte de CSV = pasta; cada CSV vira uma tabela; um schema por fonte (26/12/2026)
+
+**Contexto:** com um CSV por fonte, o LLM nunca poderia fazer `JOIN`. Um banco externo também é "um conjunto de tabelas que podem ou não se relacionar".
+
+**Decisão:**
+
+- Uma fonte de CSV é um conjunto de arquivos (uma pasta); cada arquivo vira uma tabela.
+- Cada fonte ganha seu próprio schema no Postgres, `src_` + nome normalizado (ex.: `src_anatel`), em vez de um `datasets` compartilhado. O prefixo evita colisão com `app`, `public` e `pg_*`. O nome vem do usuário ou, no script, do nome da pasta.
+- O nome de cada tabela é o nome do arquivo normalizado, sem extensão. Dois arquivos que virariam a mesma tabela são recusados.
+- O validador e o catálogo só enxergam o schema da fonte ativa.
+
+**Consequências:** sem colisão de nomes entre fontes; o mesmo modelo serve para CSV e banco externo; reimportar a fonte inteira pode ser `DROP SCHEMA ... CASCADE` + recriar, numa transação. Substitui o schema único `datasets` da decisão 1.
+
+## 7. Permissões do usuário de leitura concedidas na importação, por schema (26/12/2026)
+
+**Contexto:** existe `ALTER DEFAULT PRIVILEGES FOR ROLE app_user GRANT ... ON SCHEMAS/TABLES` sem `IN SCHEMA`, que valeria para todo schema novo.
+
+**Decisão:** não usar a forma global. O importador, na mesma transação em que cria o schema da fonte, faz `GRANT USAGE` nele e, depois de criar as tabelas, `GRANT SELECT ON ALL TABLES IN SCHEMA`. Como só o importador cria tabelas nesses schemas, nem o `ALTER DEFAULT PRIVILEGES ... IN SCHEMA` é necessário.
+
+**Por quê:** o schema `app` também pertence ao `app_user`. A regra global daria ao usuário de leitura `SELECT` no log, no catálogo e nas credenciais de bancos externos. Privilégios padrão por schema somam com os globais e não conseguem retirá-los, então não há como abrir exceção para `app`.
+
+**Consequências:** o `db/init/01_roles.sh` cria só os usuários e o schema `app`, e dá ao usuário da aplicação `CREATE` no banco (para criar schemas). A concessão por fonte é responsabilidade do importador.
+
+## 8. Possíveis relações sugeridas pelo catálogo (26/12/2026)
+
+**Contexto:** CSV não tem chave estrangeira; sem pista, o LLM só deduz `JOIN` pelos nomes.
+
+**Decisão:** na introspecção, o catálogo marca como "possível relação" colunas com **mesmo nome e mesmo tipo** em tabelas diferentes do schema, ignorando uma lista de nomes genéricos (`id`, `nome`, `data`...). Em banco externo, as chaves estrangeiras reais (`information_schema`) têm prioridade. As relações vão para o prompt de geração de SQL.
+
+**Limitação:** colunas relacionadas com nomes diferentes não são encontradas; as descrições editáveis do catálogo cobrem esse caso.
+
+## 9. Metadados com SQLAlchemy 2 tipado e migrações com Alembic (26/12/2026)
+
+**Contexto:** as tabelas de `app` vão mudar muito durante o desenvolvimento. Scripts em `db/init` só rodam com o volume vazio, e cada mudança exigiria apagar o banco.
+
+**Decisão:**
+
+- Modelos em `src/ask_to_data/db/models.py` com `Mapped[...]`/`mapped_column`; o Alembic gera a migração (`--autogenerate`) e ela é revisada antes de aplicar.
+- O Alembic só enxerga o schema `app` (filtro `include_name`); a tabela `alembic_version` também fica em `app`.
+- Convenção de nomes para constraints, para migrações previsíveis.
+- Enums gravados como texto + `CHECK` (`native_enum=False`), para incluir valores sem `ALTER TYPE`.
+- Dados importados não passam pelo ORM: o importador usa o cursor do psycopg na mesma transação, por causa do `COPY` e da composição segura de identificadores (`psycopg.sql`).
+
+**Consequências:** nova dependência (SQLAlchemy). O executor das consultas do LLM continua com psycopg direto, sem ORM.
+
+## 10. Carga com COPY em formato CSV (26/12/2026)
+
+**Decisão:** o DataFrame convertido é escrito em CSV pelo pandas, em blocos de 50 mil linhas, e enviado ao `COPY ... FROM STDIN (FORMAT csv)`; o Postgres converte cada valor para o tipo da coluna. O cabeçalho original de cada coluna vira `COMMENT ON COLUMN`, para o catálogo mostrar "Mês" para a coluna `mes`.
+
+**Por quê:** a serialização é vetorizada (rápida) e evita adaptar tipos do numpy um a um. Vazio sem aspas é `NULL` no COPY CSV; como o parser já converteu texto vazio em nulo, não há ambiguidade.
+
+**Medida:** 81 mil linhas (14 MB) importadas em cerca de 3,5 s, incluindo a leitura e a inferência de tipos.
