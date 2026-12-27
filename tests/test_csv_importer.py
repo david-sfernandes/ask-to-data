@@ -1,16 +1,9 @@
-"""Testes de integração do importador: precisam do Postgres rodando.
-
-    docker compose up -d && uv run ask-to-data setup && uv run pytest
-
-Sem banco acessível, são pulados (não falham).
-"""
+"""Testes de integração do importador (fixtures do banco em conftest.py)."""
 
 import psycopg
 import pytest
 from psycopg import errors, sql
-from pydantic import ValidationError
-from sqlalchemy import Engine, create_engine, delete, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, selectinload
 
 from ask_to_data.config import get_settings
@@ -39,39 +32,10 @@ PEDIDOS = CSVFile.from_bytes(
 )
 
 
-@pytest.fixture(scope="module")
-def engine() -> Engine:
-    try:
-        engine = create_engine(get_settings().app_db_url)
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1 FROM app.sources LIMIT 1"))
-    # ValidationError: .env ausente; SQLAlchemyError: banco fora do ar ou sem migração
-    except (ValidationError, SQLAlchemyError) as error:
-        pytest.skip(f"Postgres indisponível para testes de integração: {error}")
-    return engine
-
-
 @pytest.fixture(autouse=True)
-def clean(engine: Engine):
-    def drop() -> None:
-        with Session(engine) as session, session.begin():
-            session.execute(delete(Source).where(Source.name == SOURCE))
-            session.execute(
-                text(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE')  # nome fixo do teste
-            )
-
-    drop()
-    yield
-    drop()
-
-
-@pytest.fixture
-def readonly():
-    # autocommit: cada comando na sua transação. Sem isso, o primeiro comando
-    # abre uma transação que já nasce read-only, e o SET do teste de permissões
-    # só valeria para a próxima, sem chegar a testar os GRANTs.
-    with psycopg.connect(get_settings().readonly_conninfo, autocommit=True) as conn:
-        yield conn
+def clean(clean_source):
+    """Todo teste deste arquivo começa e termina sem a fonte de teste."""
+    clean_source(SOURCE)
 
 
 def run_import(engine: Engine, *files: CSVFile, max_bytes: int = MB):

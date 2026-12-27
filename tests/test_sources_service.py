@@ -1,0 +1,187 @@
+"""Testes de integração do SourceService (fixtures do banco em conftest.py)."""
+
+import pytest
+from psycopg import errors
+from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.orm import Session
+
+from ask_to_data.config import get_settings
+from ask_to_data.db.models import Source, SourceImport, SourceKind
+from ask_to_data.sources import service as service_module
+from ask_to_data.sources.csv.importer import CSVFile, ImportResult, import_csv_source
+from ask_to_data.sources.errors import SourceError, SourceNotFoundError
+from ask_to_data.sources.service import SourceService
+
+pytestmark = pytest.mark.db
+
+# Nenhuma fonte real tem este id: a sequência de app.sources começa em 1
+MISSING_ID = 2_000_000_000
+
+
+@pytest.fixture
+def service(engine: Engine) -> SourceService:
+    return SourceService(engine)
+
+
+@pytest.fixture
+def import_source(engine, clean_source):
+    """Importa uma fonte CSV de teste pequena e devolve o resultado."""
+
+    def run(name: str) -> ImportResult:
+        clean_source(name)
+        return import_csv_source(
+            engine,
+            name,
+            [CSVFile.from_bytes("itens.csv", b"id;nome\n1;a\n2;b\n")],
+            readonly_role=get_settings().readonly_db_user,
+            max_bytes=1024 * 1024,
+        )
+
+    return run
+
+
+# --- list_sources -------------------------------------------------------------
+
+
+def test_list_devolve_objetos_utilizaveis_fora_da_sessao(service, import_source):
+    imported = import_source("teste_service_lista")
+
+    sources = {s.id: s for s in service.list_sources()}
+
+    # Acessar atributos aqui, depois que o Session fechou, é o que quebraria
+    # com expire_on_commit (o session.begin() numa leitura)
+    source = sources[imported.source_id]
+    assert source.name == "teste_service_lista"
+    assert source.kind is SourceKind.CSV
+    assert source.schema_name == "src_teste_service_lista"
+
+
+def test_list_em_ordem_de_nome(service, import_source):
+    import_source("teste_service_b")
+    import_source("teste_service_a")
+
+    names = [
+        s.name for s in service.list_sources() if s.name.startswith("teste_service_")
+    ]
+    assert names == sorted(names)
+
+
+# --- get_source ---------------------------------------------------------------
+
+
+def test_get_devolve_a_fonte(service, import_source):
+    imported = import_source("teste_service_get")
+
+    source = service.get_source(imported.source_id)
+
+    assert source.id == imported.source_id
+    assert source.name == "teste_service_get"
+
+
+def test_get_inexistente_levanta_erro_de_dominio(service):
+    with pytest.raises(SourceNotFoundError) as caught:
+        service.get_source(MISSING_ID)
+
+    assert caught.value.source_id == MISSING_ID
+    # A interface pode capturar só a base e mostrar a mensagem
+    assert isinstance(caught.value, SourceError)
+
+
+def test_relacionamento_nao_carregado_da_erro_claro(service, import_source):
+    """lazy="raise": sem selectinload, imports não é buscado escondido."""
+    imported = import_source("teste_service_lazy")
+    source = service.get_source(imported.source_id)
+
+    with pytest.raises(InvalidRequestError, match="lazy='raise'"):
+        _ = source.imports
+
+
+# --- delete_source ------------------------------------------------------------
+
+
+def test_delete_apaga_registro_schema_e_importacoes(
+    engine, service, import_source, schema_exists
+):
+    imported = import_source("teste_service_delete")
+    assert schema_exists(imported.schema)
+
+    service.delete_source(imported.source_id)
+
+    with pytest.raises(SourceNotFoundError):
+        service.get_source(imported.source_id)
+    assert not schema_exists(imported.schema)
+    with Session(engine) as session:
+        remaining = session.scalar(
+            select(func.count())
+            .select_from(SourceImport)
+            .where(SourceImport.source_id == imported.source_id)
+        )
+    assert remaining == 0  # ON DELETE CASCADE no banco (passive_deletes)
+
+
+def test_delete_tira_o_acesso_do_usuario_de_leitura(service, import_source, readonly):
+    imported = import_source("teste_service_acesso")
+    table = f"{imported.schema}.itens"
+    assert readonly.execute(f"SELECT count(*) FROM {table}").fetchone() == (2,)
+
+    service.delete_source(imported.source_id)
+
+    with pytest.raises(errors.UndefinedTable):
+        readonly.execute(f"SELECT count(*) FROM {table}")
+
+
+def test_delete_nao_afeta_outras_fontes(service, import_source, schema_exists):
+    kept = import_source("teste_service_fica")
+    removed = import_source("teste_service_sai")
+
+    service.delete_source(removed.source_id)
+
+    assert service.get_source(kept.source_id).name == "teste_service_fica"
+    assert schema_exists(kept.schema)
+
+
+def test_delete_inexistente_levanta_erro_de_dominio(service):
+    with pytest.raises(SourceNotFoundError):
+        service.delete_source(MISSING_ID)
+
+
+def test_delete_de_fonte_postgres_nao_mexe_em_schema(
+    engine, service, clean_source, monkeypatch
+):
+    """Fonte de banco externo não tem schema local: só o registro é apagado."""
+    name = clean_source("teste_service_pg")
+    with Session(engine) as session, session.begin():
+        source = Source(name=name, kind=SourceKind.POSTGRES)
+        session.add(source)
+        session.flush()
+        source_id = source.id
+
+    dropped: list[str] = []
+    monkeypatch.setattr(
+        service_module, "drop_source_schema", lambda _s, schema: dropped.append(schema)
+    )
+    service.delete_source(source_id)
+
+    assert dropped == []
+    with pytest.raises(SourceNotFoundError):
+        service.get_source(source_id)
+
+
+def test_falha_no_meio_do_delete_desfaz_tudo(
+    service, import_source, schema_exists, monkeypatch
+):
+    """Schema apagado e depois um erro: o rollback traz o schema e o registro de volta."""
+    imported = import_source("teste_service_rollback")
+    original = service_module.drop_source_schema
+
+    def drop_then_fail(session, schema):
+        original(session, schema)
+        raise RuntimeError("falha simulada depois do DROP SCHEMA")
+
+    monkeypatch.setattr(service_module, "drop_source_schema", drop_then_fail)
+    with pytest.raises(RuntimeError):
+        service.delete_source(imported.source_id)
+
+    assert schema_exists(imported.schema)
+    assert service.get_source(imported.source_id).name == "teste_service_rollback"
