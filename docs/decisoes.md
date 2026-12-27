@@ -34,6 +34,7 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
 - As linhas são separadas pelo módulo `csv` da biblioteca padrão (em C, trata aspas e quebras de linha em campos), não pelo `pd.read_csv`: este preenche com nulo uma linha com colunas a menos, e a regra de ignorar linhas quebradas não funcionaria.
 - Tudo entra como texto num DataFrame e é convertido coluna a coluna com funções vetorizadas do pandas (`to_numeric`, `to_datetime`), com `pyarrow` acelerando as operações de texto.
 - Cada tipo é testado antes em uma amostra de 100 valores não vazios; quem falha na amostra é descartado sem percorrer a coluna. Quem passa é conferido em todos os valores, então a amostra só muda a velocidade (de 13 s para 2 s em 81 mil linhas), nunca o resultado.
+- O arquivo é lido em blocos de 50 mil linhas, em duas passadas. A primeira decide os tipos: um tipo que falha em um bloco é eliminado e não volta a ser testado. A segunda só converte, com o formato já decidido, e envia cada bloco ao `COPY`. São duas passadas porque um valor inválido na última linha muda o tipo da coluna, e a tabela precisa ser criada antes da carga. Medida: pico de 390 MB para um arquivo de 56 MB, dos quais 150 MB são as bibliotecas; antes, o pico crescia cerca de 25 vezes o tamanho do arquivo.
 - Convenção numérica definida **pelo separador do arquivo**: `;` significa decimal `,` e milhar `.` (formato brasileiro); qualquer outro, decimal `.` e sem milhar.
 - Para cada coluna, o primeiro tipo que converte **todos** os valores não vazios vence: `bigint` → `numeric` → `date` → `timestamp` → `text`.
 - Datas aceitas: `dd/mm/aaaa` e `aaaa-mm-dd`, com ou sem hora.
@@ -112,8 +113,24 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
 
 ## 10. Carga com COPY em formato CSV (26/12/2026)
 
-**Decisão:** o DataFrame convertido é escrito em CSV pelo pandas, em blocos de 50 mil linhas, e enviado ao `COPY ... FROM STDIN (FORMAT csv)`; o Postgres converte cada valor para o tipo da coluna. O cabeçalho original de cada coluna vira `COMMENT ON COLUMN`, para o catálogo mostrar "Mês" para a coluna `mes`.
+**Decisão:** cada bloco convertido é escrito em CSV pelo pandas e enviado ao `COPY ... FROM STDIN (FORMAT csv)`; o Postgres converte cada valor para o tipo da coluna. O cabeçalho original de cada coluna vira `COMMENT ON COLUMN`, para o catálogo mostrar "Mês" para a coluna `mes`. Depois da carga, `ANALYZE` em cada tabela preenche `pg_stats` (valores mais frequentes, distintos, nulos), que o catálogo vai usar para mostrar ao LLM os valores possíveis das colunas.
 
 **Por quê:** a serialização é vetorizada (rápida) e evita adaptar tipos do numpy um a um. Vazio sem aspas é `NULL` no COPY CSV; como o parser já converteu texto vazio em nulo, não há ambiguidade.
 
 **Medida:** 81 mil linhas (14 MB) importadas em cerca de 3,5 s, incluindo a leitura e a inferência de tipos.
+
+## 11. Palavras reservadas do SQL tratadas no prompt, não na importação (27/12/2026)
+
+**Contexto:** uma coluna `Order` ou `User` vira `order`/`user`. O importador funciona (usa `psycopg.sql.Identifier`), mas o LLM tende a escrever esses nomes sem aspas, e a consulta dá erro de sintaxe.
+
+**Decisão:** não renomear na importação. O prompt de geração de SQL instrui o LLM a colocar entre aspas duplas os identificadores que forem palavras reservadas. Um SQL inválido por isso cai no ciclo de correção do grafo.
+
+**Consequências:** os nomes das colunas continuam iguais ao arquivo. Se a avaliação mostrar muitos erros desse tipo, a alternativa é sufixar na normalização (`order_`), com a lista de `pg_get_keywords()`.
+
+## 12. Um comando para preparar e rodar a aplicação (27/12/2026)
+
+**Decisão:** `uv run ask-to-data` (em `src/ask_to_data/cli.py`, registrado em `[project.scripts]`) confere a configuração e a conexão, aplica as migrações (`alembic upgrade head`, que é idempotente) e inicia a aplicação. Subcomandos: `setup` (só o banco) e `import PASTA` (substitui o antigo `scripts/import_csv.py`).
+
+**Por quê:** "subir do zero" vira um comando; erros comuns (sem `.env`, container parado) saem com a instrução de como resolver. O mesmo `setup` vai servir de entrypoint do container quando a aplicação rodar no Docker Compose.
+
+**Não faz:** subir o Postgres. Iniciar containers a partir do Python acoplaria a aplicação ao Docker; no Compose, a ordem é garantida pelo `depends_on` com healthcheck.
