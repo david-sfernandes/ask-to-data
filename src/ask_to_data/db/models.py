@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     MetaData,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -68,6 +69,10 @@ class Source(Base):
     )
     # Só para CSV: schema src_<nome> com as tabelas importadas
     schema_name: Mapped[str | None] = mapped_column(unique=True)
+    # Opção de privacidade: o catálogo inclui os valores mais frequentes das
+    # colunas (ex.: CLARO, VIVO, TIM) e eles vão para o prompt do LLM.
+    # Padrão desligado no banco: quem cria a fonte decide ligar.
+    include_values: Mapped[bool] = mapped_column(server_default=false())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now()
@@ -101,3 +106,23 @@ class SourceImport(Base):
     tables: Mapped[list[dict[str, Any]]]
 
     source: Mapped[Source] = relationship(back_populates="imports")
+
+
+class SourceCatalog(Base):
+    """Catálogo atual de uma fonte (um por fonte), gerado pela introspecção.
+
+    Guardado para não refazer a introspecção a cada pergunta. Numa fonte CSV,
+    os dados só mudam na importação, então o catálogo é regerado só ali.
+    """
+
+    __tablename__ = "source_catalogs"
+
+    # A própria fonte é a chave: no máximo um catálogo por fonte
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Versão da importação que gerou este catálogo (None em banco externo)
+    import_version: Mapped[int | None]
+    generated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # ask_to_data.catalog.models.Catalog serializado (model_dump(mode="json"))
+    catalog: Mapped[dict[str, Any]]

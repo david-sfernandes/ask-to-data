@@ -21,6 +21,9 @@ class CSVSourceRequest:
 
     name: str
     files: Sequence[CSVFile]
+    include_values: bool = True
+    """Mandar ao LLM valores de exemplo das colunas (ex.: as UFs que existem).
+    Desligue se os dados forem sensíveis: aí só a estrutura sai do banco."""
 
 
 class PostgresSourceRequest(BaseModel):

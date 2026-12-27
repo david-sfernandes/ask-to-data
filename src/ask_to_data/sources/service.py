@@ -1,10 +1,15 @@
 from collections.abc import Sequence
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+from ask_to_data.catalog.introspect import introspect
+from ask_to_data.catalog.models import Catalog
+from ask_to_data.catalog.relations import with_inferred_relations
+from ask_to_data.catalog.store import load_catalog, save_catalog
 from ask_to_data.config import Settings
-from ask_to_data.db.models import Source, SourceKind
+from ask_to_data.db.models import Source, SourceImport, SourceKind
+from ask_to_data.sources.connections import readonly_connection
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.schema import drop_source_schema
 from ask_to_data.sources.csv.types import ImportResult
@@ -51,14 +56,46 @@ class SourceService:
             case PostgresSourceRequest():
                 return self._add_postgres_source(request)
 
+    def get_catalog(self, source_id: int) -> Catalog:
+        """Catálogo salvo da fonte; gera na hora se ainda não existir."""
+        with Session(self.engine) as session:
+            catalog = load_catalog(session, source_id)
+        return catalog if catalog is not None else self.refresh_catalog(source_id)
+
+    def refresh_catalog(self, source_id: int) -> Catalog:
+        """Lê de novo a estrutura da fonte no banco e substitui o catálogo salvo."""
+        source = self.get_source(source_id)
+        if source.schema_name is None:
+            raise NotImplementedError("Catálogo de fonte Postgres externa: etapa 6.")
+
+        # Conexão de leitura, não a do app: o catálogo mostra só o que o SQL
+        # gerado vai conseguir consultar (catalog/introspect.py)
+        with readonly_connection(self.settings, source) as conn:
+            catalog = introspect(
+                conn, source.schema_name, include_values=source.include_values
+            )
+        catalog = with_inferred_relations(catalog)
+
+        with Session(self.engine) as session, session.begin():
+            version = session.scalar(
+                select(func.max(SourceImport.version)).where(
+                    SourceImport.source_id == source_id
+                )
+            )
+            save_catalog(session, source_id, catalog, import_version=version)
+        return catalog
+
     def _add_csv_source(self, request: CSVSourceRequest) -> ImportResult:
-        return import_csv_source(
+        result = import_csv_source(
             self.engine,
             request.name,
             request.files,
             readonly_role=self.settings.readonly_db_user,
             max_bytes=self.settings.max_source_bytes,
+            include_values=request.include_values,
         )
+        self.refresh_catalog(result.source_id)
+        return result
 
     def _add_postgres_source(self, request: PostgresSourceRequest) -> ImportResult:
-        raise NotImplementedError()
+        raise NotImplementedError("Fonte Postgres externa: etapa 6 do plano.")

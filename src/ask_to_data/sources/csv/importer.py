@@ -41,10 +41,13 @@ def import_csv_source(
     *,
     readonly_role: str,
     max_bytes: int,
+    include_values: bool = True,
 ) -> ImportResult:
     """Cria ou substitui a fonte `source_name` com os arquivos dados.
 
     `readonly_role` recebe SELECT nas tabelas da fonte (e nada além disso).
+    `include_values` é a opção da fonte de mandar valores de exemplo ao LLM;
+    vale a do pedido mais recente.
     """
     if not any(char.isalnum() for char in source_name):
         raise CSVImportError("Informe um nome para a fonte.")
@@ -74,6 +77,7 @@ def import_csv_source(
             session.flush()  # gera o id
         elif source.kind != SourceKind.CSV:
             raise CSVImportError(f"Já existe uma fonte '{name}' que não é de CSV.")
+        source.include_values = include_values
 
         last_version = session.scalar(
             select(func.max(SourceImport.version)).where(

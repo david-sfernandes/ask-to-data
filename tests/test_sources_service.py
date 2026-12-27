@@ -7,8 +7,9 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
+from ask_to_data.catalog.models import RelationKind
 from ask_to_data.config import get_settings
-from ask_to_data.db.models import Source, SourceImport, SourceKind
+from ask_to_data.db.models import Source, SourceCatalog, SourceImport, SourceKind
 from ask_to_data.sources import service as service_module
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.types import CSVFile, ImportResult
@@ -223,3 +224,94 @@ def test_falha_no_meio_do_delete_desfaz_tudo(
 
     assert schema_exists(imported.schema)
     assert service.get_source(imported.source_id).name == "teste_service_rollback"
+
+
+# --- catálogo -----------------------------------------------------------------
+
+LOJA = [
+    CSVFile.from_bytes(
+        "clientes.csv",
+        b"co_cliente;uf\n" + b"".join(f"{i};SP\n".encode() for i in range(1, 51)),
+    ),
+    CSVFile.from_bytes(
+        "pedidos.csv",
+        b"co_pedido;co_cliente\n"
+        + b"".join(f"{i};{i % 50 + 1}\n".encode() for i in range(1, 501)),
+    ),
+]
+
+
+def _saved_catalog(engine: Engine, source_id: int) -> SourceCatalog | None:
+    with Session(engine) as session:
+        return session.get(SourceCatalog, source_id)
+
+
+def test_add_source_gera_e_salva_o_catalogo(engine, service, clean_source):
+    name = clean_source("teste_service_catalogo")
+
+    result = service.add_source(CSVSourceRequest(name=name, files=LOJA))
+
+    saved = _saved_catalog(engine, result.source_id)
+    assert saved is not None
+    assert saved.import_version == 1
+    catalog = service.get_catalog(result.source_id)
+    assert {t.name for t in catalog.tables} == {"clientes", "pedidos"}
+    assert catalog.include_values
+    uf = catalog.tables[0].column("uf")
+    assert uf is not None and uf.stats is not None
+    assert uf.stats.common_values == ["SP"]
+    # CSV não tem FK: a ligação vem da inferência, apontando para onde é única
+    assert [(str(r.source), str(r.target), r.kind) for r in catalog.relations] == [
+        ("pedidos.co_cliente", "clientes.co_cliente", RelationKind.INFERRED)
+    ]
+
+
+def test_add_source_sem_valores(service, clean_source):
+    name = clean_source("teste_service_sem_valores")
+    request = CSVSourceRequest(name=name, files=LOJA, include_values=False)
+
+    result = service.add_source(request)
+
+    assert not service.get_source(result.source_id).include_values
+    catalog = service.get_catalog(result.source_id)
+    assert not catalog.include_values
+    uf = catalog.tables[0].column("uf")
+    assert uf is not None and uf.stats is not None
+    assert uf.stats.common_values is None
+
+
+def test_reimportar_regera_o_catalogo(engine, service, clean_source):
+    name = clean_source("teste_service_recatalogo")
+    service.add_source(CSVSourceRequest(name=name, files=LOJA))
+    other = [CSVFile.from_bytes("outra.csv", b"a;b\n1;2\n")]
+
+    result = service.add_source(CSVSourceRequest(name=name, files=other))
+
+    saved = _saved_catalog(engine, result.source_id)
+    assert saved is not None and saved.import_version == 2
+    assert [t.name for t in service.get_catalog(result.source_id).tables] == ["outra"]
+
+
+def test_get_catalog_gera_quando_nao_existe(engine, service, import_source):
+    # import_source chama o importador direto, sem passar pelo service
+    imported = import_source("teste_service_catalogo_lazy")
+    assert _saved_catalog(engine, imported.source_id) is None
+
+    catalog = service.get_catalog(imported.source_id)
+
+    assert [t.name for t in catalog.tables] == ["itens"]
+    assert _saved_catalog(engine, imported.source_id) is not None
+
+
+def test_delete_apaga_o_catalogo(engine, service, clean_source):
+    name = clean_source("teste_service_catalogo_delete")
+    result = service.add_source(CSVSourceRequest(name=name, files=LOJA))
+
+    service.delete_source(result.source_id)
+
+    assert _saved_catalog(engine, result.source_id) is None
+
+
+def test_catalogo_de_fonte_inexistente(service):
+    with pytest.raises(SourceNotFoundError):
+        service.get_catalog(MISSING_ID)

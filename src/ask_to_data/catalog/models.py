@@ -32,9 +32,12 @@ class ColumnStats(_CatalogModel):
     null_fraction: float | None = None
     """Proporção de nulos, de 0 a 1."""
     common_values: list[str] | None = None
-    """Valores mais frequentes, só para colunas com poucos distintos e só se a
-    fonte permitir (opção de privacidade). None = não coletado; [] = coletado,
-    mas a coluna não tinha valores repetidos o bastante."""
+    """Valores mais frequentes, do mais para o menos comum. Só em colunas de
+    texto e só se a fonte permitir (opção de privacidade). None = não coletado;
+    [] = coletado, mas sem valores repetidos o bastante."""
+    common_values_complete: bool = False
+    """True se common_values tem TODOS os valores da coluna (ex.: as 27 UFs).
+    Com a lista completa, o LLM sabe que não existe outro valor possível."""
 
 
 class Column(_CatalogModel):

@@ -3,6 +3,7 @@
     ask-to-data                  prepara o banco e inicia a aplicação (= run)
     ask-to-data setup            só prepara o banco (confere a conexão, aplica migrações)
     ask-to-data import PASTA     importa uma pasta de CSVs como fonte
+    ask-to-data catalog ID       mostra o catálogo de uma fonte (o que o LLM vai ver)
 
 O setup é idempotente: rodar de novo com tudo em dia não muda nada. Por isso o
 `run` o executa sempre antes de subir a interface.
@@ -63,7 +64,21 @@ def _parser() -> argparse.ArgumentParser:
     import_parser = commands.add_parser("import", help="importa uma pasta de CSVs")
     import_parser.add_argument("pasta", type=Path, help="pasta com os arquivos .csv")
     import_parser.add_argument("--nome", help="nome da fonte (padrão: nome da pasta)")
+    import_parser.add_argument(
+        "--sem-valores",
+        action="store_true",
+        help="não mandar valores de exemplo das colunas ao LLM (dados sensíveis)",
+    )
     import_parser.set_defaults(handler=_import)
+
+    catalog_parser = commands.add_parser(
+        "catalog", help="mostra o catálogo de uma fonte"
+    )
+    catalog_parser.add_argument("fonte", type=int, help="id da fonte")
+    catalog_parser.add_argument(
+        "--atualizar", action="store_true", help="lê de novo a estrutura no banco"
+    )
+    catalog_parser.set_defaults(handler=_catalog)
     return parser
 
 
@@ -112,22 +127,76 @@ def _import(args: argparse.Namespace) -> int:
     # cada um duas vezes, em blocos
     with ExitStack() as stack:
         files = [CSVFile(p.name, stack.enter_context(p.open("rb"))) for p in paths]
-        request = CSVSourceRequest(name=args.nome or folder.resolve().name, files=files)
+        request = CSVSourceRequest(
+            name=args.nome or folder.resolve().name,
+            files=files,
+            include_values=not args.sem_valores,
+        )
+        service = SourceService(get_app_engine(), settings)
         try:
-            result = SourceService(get_app_engine(), settings).add_source(request)
+            result = service.add_source(request)
         except SourceError as error:
             raise SetupError(f"importação recusada: {error}") from error
 
     elapsed = time.perf_counter() - start
     print(
-        f"Fonte '{result.source_name}' (schema {result.schema}), versão "
-        f"{result.version}, {result.total_bytes / 1024**2:.1f} MB em {elapsed:.1f}s"
+        f"Fonte '{result.source_name}' (id {result.source_id}, schema "
+        f"{result.schema}), versão {result.version}, "
+        f"{result.total_bytes / 1024**2:.1f} MB em {elapsed:.1f}s"
     )
     for table in result.tables:
         skipped = f", {table.skipped_rows} ignoradas" if table.skipped_rows else ""
         print(f"\n  {table.table} ({table.file}): {table.rows} linhas{skipped}")
         for column, column_type in table.column_types.items():
             print(f"    {column:30} {column_type}")
+
+    catalog = service.get_catalog(result.source_id)
+    print(f"\nCatálogo gerado: {len(catalog.relations)} relação(ões) encontrada(s).")
+    for relation in catalog.relations:
+        print(f"  {relation.source} → {relation.target} ({relation.kind})")
+    print(f"Detalhes: ask-to-data catalog {result.source_id}")
+    return 0
+
+
+def _catalog(args: argparse.Namespace) -> int:
+    settings = _load_settings()
+    _check_database(settings)
+    service = SourceService(get_app_engine(), settings)
+    try:
+        if args.atualizar:
+            catalog = service.refresh_catalog(args.fonte)
+        else:
+            catalog = service.get_catalog(args.fonte)
+    except SourceError as error:
+        raise SetupError(str(error)) from error
+
+    values = "com valores de exemplo" if catalog.include_values else "sem valores"
+    print(
+        f"Schema {catalog.schema_name}, {values}, gerado em "
+        f"{catalog.generated_at:%d/%m/%Y %H:%M} (UTC)"
+    )
+    for table in catalog.tables:
+        rows = "?" if table.estimated_rows is None else f"~{table.estimated_rows}"
+        print(f"\n  {table.name} ({rows} linhas)")
+        for column in table.columns:
+            stats = column.stats
+            distinct = (
+                f"{stats.estimated_distinct} distintos"
+                if stats and stats.estimated_distinct is not None
+                else ""
+            )
+            print(f"    {column.name:30} {column.data_type:28} {distinct}")
+            if column.description and column.description != column.name:
+                print(f"      original: {column.description}")
+            if stats and stats.common_values:
+                kind = "todos" if stats.common_values_complete else "frequentes"
+                shown = ", ".join(stats.common_values[:10])
+                more = "..." if len(stats.common_values) > 10 else ""
+                print(f"      valores ({kind}): {shown}{more}")
+    if catalog.relations:
+        print("\n  Relações:")
+        for relation in catalog.relations:
+            print(f"    {relation.source} → {relation.target} ({relation.kind})")
     return 0
 
 

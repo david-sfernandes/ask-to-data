@@ -134,3 +134,19 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
 **Por quê:** "subir do zero" vira um comando; erros comuns (sem `.env`, container parado) saem com a instrução de como resolver. O mesmo `setup` vai servir de entrypoint do container quando a aplicação rodar no Docker Compose.
 
 **Não faz:** subir o Postgres. Iniciar containers a partir do Python acoplaria a aplicação ao Docker; no Compose, a ordem é garantida pelo `depends_on` com healthcheck.
+
+## 13. Catálogo da fonte gerado por introspecção e salvo em tabela (27/12/2026)
+
+**Contexto:** o LLM precisa saber quais tabelas, colunas, tipos e valores existem para escrever o SQL. Ler isso do banco a cada pergunta é lento e repetitivo.
+
+**Decisão:**
+- O catálogo é gerado automaticamente depois de cada importação e salvo em `app.source_catalogs` (JSONB, um por fonte, com a versão da importação que o gerou). Não há descrições editáveis pelo usuário.
+- A introspecção roda com o **usuário de leitura**, não com o da aplicação: o catálogo mostra só o que o SQL gerado vai conseguir consultar. Por isso ela acontece depois do commit da importação (outra conexão não enxerga a transação aberta). Se falhar ali, a importação continua válida e o catálogo é gerado na próxima leitura (`get_catalog`).
+- Estatísticas vêm do `pg_stats` (preenchido pelo `ANALYZE` da decisão 10): distintos, nulos e valores frequentes.
+- Valores de exemplo são uma opção da fonte (`sources.include_values`, `--sem-valores` no CLI), por privacidade. Desligada, os valores nem são lidos do banco. Regra quando ligada, só para colunas de texto:
+  - até 200 valores distintos: a lista vai ao LLM, com no máximo 30 itens;
+  - se o `ANALYZE` guardou todos os valores existentes, a lista é marcada como completa (ex.: as 27 UFs), e o LLM pode confiar que outro valor não existe;
+  - acima de 200 distintos (ex.: cidade): nenhuma lista.
+- Relações: chaves estrangeiras declaradas, mais as inferidas da decisão 8 (mesmo nome e tipo, ignorando nomes genéricos como `id`, `ano`, `nome`). A direção aponta para a tabela onde a coluna é mais única (distintos ÷ linhas).
+
+**Não faz (MVP):** resumir catálogos grandes. A ideia futura é um resumo por LLM ou deixar o usuário escolher colunas na interface.
