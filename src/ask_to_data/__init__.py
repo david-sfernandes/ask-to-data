@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from ask-to-data!")
+"""Pergunte aos Dados: text-to-SQL em português."""

@@ -1,10 +1,13 @@
 import datetime as dt
+import io
 
 import pytest
 
 from ask_to_data.sources.csv.parser import (
     ColumnType,
     CSVParseError,
+    inspect_csv,
+    iter_chunks,
     normalize_column_names,
     normalize_identifier,
     parse_csv,
@@ -138,3 +141,55 @@ def test_nomes_repetidos_ganham_sufixo():
 def test_valor_invalido_depois_da_amostra_ainda_derruba_o_tipo():
     linhas = "\n".join(["10"] * 500 + ["abc"])
     assert types(f"x\n{linhas}\n") == {"x": ColumnType.TEXT}
+
+
+# --- leitura em blocos --------------------------------------------------------
+# chunk_rows pequeno força vários blocos com poucos dados
+
+
+def test_valor_invalido_num_bloco_posterior_derruba_o_tipo():
+    result = parse_csv(b"x;y\n1;10\n2;20\n3;abc\n", chunk_rows=2)
+    assert result.column_types == {"x": ColumnType.BIGINT, "y": ColumnType.TEXT}
+    assert result.df["y"].tolist() == ["10", "20", "abc"]
+
+
+def test_zero_a_esquerda_num_bloco_posterior_bloqueia_numero():
+    result = parse_csv(b"cep\n20040002\n30140071\n01310100\n", chunk_rows=2)
+    assert result.column_types == {"cep": ColumnType.TEXT}
+    assert result.df["cep"].tolist() == ["20040002", "30140071", "01310100"]
+
+
+def test_coluna_vazia_em_um_bloco_inteiro():
+    result = parse_csv(b"a;b\n1;\n2;\n3;4,5\n", chunk_rows=2)
+    assert result.column_types == {"a": ColumnType.BIGINT, "b": ColumnType.NUMERIC}
+    assert result.df["b"].isna().tolist() == [True, True, False]
+
+
+def test_linhas_ignoradas_somadas_entre_blocos():
+    result = parse_csv(b"a;b\n1;2\nx\n3;4\ny\n5;6\n", chunk_rows=1)
+    assert result.skipped_rows == 2
+    assert result.layout.rows == 3
+    assert result.df["a"].tolist() == [1, 3, 5]
+
+
+def test_byte_invalido_no_fim_do_arquivo_troca_o_encoding():
+    # O TextIOWrapper decodifica aos poucos: o erro só aparece depois de
+    # vários KB, e a leitura recomeça com cp1252
+    data = b"nome\n" + b"Ana\n" * 10_000 + "São Paulo\n".encode("cp1252")
+    result = parse_csv(data, chunk_rows=1000)
+    assert result.encoding == "cp1252"
+    assert result.df["nome"].iloc[-1] == "São Paulo"
+
+
+def test_formato_de_data_decidido_na_primeira_passada():
+    result = parse_csv(b"d\n2025-01-31\n2025-02-01\n", chunk_rows=1)
+    assert result.layout.columns[0].date_format == "%Y-%m-%d"
+    assert result.df["d"].dt.day.tolist() == [31, 1]
+
+
+def test_arquivo_continua_aberto_e_reutilizavel():
+    file = io.BytesIO(b"a\n1\n2\n")
+    layout = inspect_csv(file)
+    assert not file.closed
+    assert sum(len(chunk) for chunk in iter_chunks(file, layout)) == 2
+    assert not file.closed

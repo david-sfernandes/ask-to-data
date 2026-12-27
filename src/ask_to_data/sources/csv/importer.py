@@ -4,37 +4,55 @@ Uma fonte vira um schema src_<nome>, com uma tabela por arquivo
 (docs/decisoes.md, decisões 4 a 7). Reimportar uma fonte com o mesmo nome
 apaga o schema e cria de novo, numa única transação: quem consulta vê a versão
 anterior ou a nova, nunca uma tabela pela metade.
+
+Cada arquivo é lido duas vezes, em blocos (ver parser.py): a primeira passada,
+fora da transação, decide os tipos; a segunda converte e envia ao COPY.
 """
 
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
+from typing import BinaryIO
 
 from psycopg import Cursor, sql
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from ask_to_data.db.models import Source, SourceImport, SourceKind
+from ask_to_data.db.session import psycopg_cursor
 from ask_to_data.sources.csv.parser import (
-    MAX_IDENTIFIER_LENGTH,
     ColumnType,
+    CSVLayout,
     CSVParseError,
-    ParsedCSV,
+    inspect_csv,
+    iter_chunks,
     normalize_identifier,
-    parse_csv,
 )
-
-SCHEMA_PREFIX = "src_"
-# Linhas por bloco enviado ao COPY: limita a memória do CSV intermediário
-COPY_CHUNK_ROWS = 50_000
+from ask_to_data.sources.csv.schema import (
+    create_source_schema,
+    drop_source_schema,
+    schema_name_for,
+)
+from ask_to_data.sources.errors import CSVImportError
 
 
 @dataclass(frozen=True)
 class CSVFile:
     name: str
     """Nome original do arquivo, como 'reclamacoes.csv'. Vira o nome da tabela."""
-    data: bytes
+    file: BinaryIO
+    """Conteúdo, com suporte a seek: é lido duas vezes. Não é fechado aqui."""
+
+    @classmethod
+    def from_bytes(cls, name: str, data: bytes) -> CSVFile:
+        return cls(name, io.BytesIO(data))
+
+    @property
+    def size(self) -> int:
+        size = self.file.seek(0, io.SEEK_END)
+        self.file.seek(0)
+        return size
 
 
 @dataclass(frozen=True)
@@ -54,15 +72,6 @@ class ImportResult:
     version: int
     total_bytes: int
     tables: list[ImportedTable]
-
-
-class CSVImportError(ValueError):
-    """A importação foi recusada; nada foi gravado no banco."""
-
-
-def schema_name_for(source_name: str) -> str:
-    name = normalize_identifier(source_name)
-    return SCHEMA_PREFIX + name[: MAX_IDENTIFIER_LENGTH - len(SCHEMA_PREFIX)]
 
 
 def import_csv_source(
@@ -85,12 +94,12 @@ def import_csv_source(
     total_bytes = _validate_files(files, max_bytes)
     table_files = _table_names(files)
 
-    # Ler e inferir tipos antes de abrir a transação: é a parte lenta e a que
-    # mais falha, e não precisa segurar conexão nem lock no banco
-    parsed: dict[str, ParsedCSV] = {}
+    # Primeira passada antes de abrir a transação: é a que mais falha e não
+    # precisa segurar conexão nem lock no banco
+    layouts: dict[str, CSVLayout] = {}
     for table, file in table_files.items():
         try:
-            parsed[table] = parse_csv(file.data)
+            layouts[table] = inspect_csv(file.file)
         except CSVParseError as error:
             raise CSVImportError(f"{file.name}: {error}") from error
 
@@ -113,14 +122,27 @@ def import_csv_source(
         )
         version = (last_version or 0) + 1
 
-        # Mesma conexão e mesma transação do Session, mas com o cursor do
-        # psycopg: o COPY e a composição segura de identificadores vêm dele
-        raw = session.connection().connection.driver_connection
-        with raw.cursor() as cursor:
-            _recreate_schema(cursor, schema, readonly_role)
-            for table, result in parsed.items():
-                _create_table(cursor, schema, table, result)
-                _copy_rows(cursor, schema, table, result)
+        # Apagar e recriar na mesma transação: se algo falhar daqui em diante,
+        # o schema antigo volta inteiro com o rollback
+        drop_source_schema(session, schema)
+        create_source_schema(session, schema, readonly_role)
+
+        # Cursor do psycopg na mesma transação: o COPY e a composição segura
+        # de identificadores vêm dele
+        with psycopg_cursor(session) as cursor:
+            for table, layout in layouts.items():
+                _create_table(cursor, schema, table, layout)
+                try:
+                    _copy_rows(cursor, schema, table, table_files[table], layout)
+                except CSVParseError as error:  # arquivo mudou entre as passadas
+                    raise CSVImportError(
+                        f"{table_files[table].name}: {error}"
+                    ) from error
+                # Estatísticas das colunas (valores frequentes, distintos,
+                # nulos), usadas pelo planejador e pelo catálogo
+                cursor.execute(
+                    sql.SQL("ANALYZE {}").format(sql.Identifier(schema, table))
+                )
             # As tabelas acabaram de ser criadas, então ON ALL TABLES basta;
             # não precisamos de ALTER DEFAULT PRIVILEGES (decisão 7)
             cursor.execute(
@@ -133,11 +155,11 @@ def import_csv_source(
             ImportedTable(
                 table=table,
                 file=table_files[table].name,
-                rows=len(result.df),
-                skipped_rows=result.skipped_rows,
-                column_types=result.column_types,
+                rows=layout.rows,
+                skipped_rows=layout.skipped_rows,
+                column_types=layout.column_types,
             )
-            for table, result in parsed.items()
+            for table, layout in layouts.items()
         ]
         session.add(
             SourceImport(
@@ -150,8 +172,8 @@ def import_csv_source(
                         "table": t.table,
                         "rows": t.rows,
                         "skipped_rows": t.skipped_rows,
-                        "encoding": parsed[t.table].encoding,
-                        "delimiter": parsed[t.table].delimiter,
+                        "encoding": layouts[t.table].encoding,
+                        "delimiter": layouts[t.table].delimiter,
                     }
                     for t in imported
                 ],
@@ -177,7 +199,7 @@ def _validate_files(files: Sequence[CSVFile], max_bytes: int) -> int:
     not_csv = [f.name for f in files if PurePath(f.name).suffix.lower() != ".csv"]
     if not_csv:
         raise CSVImportError(f"Só arquivos .csv são aceitos: {', '.join(not_csv)}.")
-    total = sum(len(f.data) for f in files)
+    total = sum(f.size for f in files)
     if total > max_bytes:
         raise CSVImportError(
             f"A fonte tem {total / 1024**2:.1f} MB; o limite é "
@@ -200,56 +222,39 @@ def _table_names(files: Sequence[CSVFile]) -> dict[str, CSVFile]:
     return tables
 
 
-def _recreate_schema(cursor: Cursor, schema: str, readonly_role: str) -> None:
-    schema_id = sql.Identifier(schema)
-    # CASCADE apaga as tabelas junto. As permissões dadas ao schema antigo
-    # somem com ele, por isso o GRANT é refeito a cada importação.
-    cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema_id))
-    cursor.execute(sql.SQL("CREATE SCHEMA {}").format(schema_id))
-    cursor.execute(
-        sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-            schema_id, sql.Identifier(readonly_role)
-        )
-    )
-
-
-def _create_table(cursor: Cursor, schema: str, table: str, parsed: ParsedCSV) -> None:
+def _create_table(cursor: Cursor, schema: str, table: str, layout: CSVLayout) -> None:
     table_id = sql.Identifier(schema, table)
     columns = sql.SQL(", ").join(
         # O tipo vem do enum ColumnType (valores fixos), nunca do arquivo
-        sql.SQL("{} {}").format(sql.Identifier(column), sql.SQL(column_type.value))
-        for column, column_type in parsed.column_types.items()
+        sql.SQL("{} {}").format(sql.Identifier(c.name), sql.SQL(c.type.value))
+        for c in layout.columns
     )
     cursor.execute(sql.SQL("CREATE TABLE {} ({})").format(table_id, columns))
 
     # O cabeçalho original vai como comentário da coluna: o catálogo lê pelo
     # information_schema/pg_description e mostra "Mês" para a coluna mes
-    for column, original in parsed.original_names.items():
+    for column in layout.columns:
         cursor.execute(
             sql.SQL("COMMENT ON COLUMN {} IS {}").format(
-                sql.Identifier(schema, table, column), sql.Literal(original)
+                sql.Identifier(schema, table, column.name), sql.Literal(column.original)
             )
         )
 
 
-def _copy_rows(cursor: Cursor, schema: str, table: str, parsed: ParsedCSV) -> None:
-    """Carrega o DataFrame com COPY, em formato CSV e em blocos.
+def _copy_rows(
+    cursor: Cursor, schema: str, table: str, file: CSVFile, layout: CSVLayout
+) -> None:
+    """Segunda passada: cada bloco convertido vai direto para o COPY.
 
-    O pandas escreve o CSV em código vetorizado (rápido) e o Postgres converte
-    cada valor para o tipo da coluna. Vazio sem aspas é NULL no COPY CSV; como
-    o parser já transformou texto vazio em nulo, não há ambiguidade.
+    O pandas escreve o bloco em CSV (código vetorizado, rápido) e o Postgres
+    converte cada valor para o tipo da coluna. Vazio sem aspas é NULL no COPY
+    CSV; como o parser já transformou texto vazio em nulo, não há ambiguidade.
+    Só um bloco fica na memória por vez.
     """
-    df = parsed.df
-    if df.empty:
-        return
     statement = sql.SQL("COPY {} ({}) FROM STDIN (FORMAT csv)").format(
         sql.Identifier(schema, table),
-        sql.SQL(", ").join(sql.Identifier(c) for c in df.columns),
+        sql.SQL(", ").join(sql.Identifier(c.name) for c in layout.columns),
     )
     with cursor.copy(statement) as copy:
-        for start in range(0, len(df), COPY_CHUNK_ROWS):
-            buffer = io.StringIO()
-            df.iloc[start : start + COPY_CHUNK_ROWS].to_csv(
-                buffer, header=False, index=False
-            )
-            copy.write(buffer.getvalue())
+        for chunk in iter_chunks(file.file, layout):
+            copy.write(chunk.to_csv(header=False, index=False))

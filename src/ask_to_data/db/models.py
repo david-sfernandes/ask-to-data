@@ -77,6 +77,8 @@ class Source(Base):
         back_populates="source",
         cascade="all, delete-orphan",
         order_by="SourceImport.version",
+        passive_deletes=True,
+        lazy="raise",
     )
 
 
