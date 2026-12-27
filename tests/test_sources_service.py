@@ -2,6 +2,7 @@
 
 import pytest
 from psycopg import errors
+from pydantic import SecretStr
 from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
@@ -9,9 +10,11 @@ from sqlalchemy.orm import Session
 from ask_to_data.config import get_settings
 from ask_to_data.db.models import Source, SourceImport, SourceKind
 from ask_to_data.sources import service as service_module
-from ask_to_data.sources.csv.importer import CSVFile, ImportResult, import_csv_source
-from ask_to_data.sources.errors import SourceError, SourceNotFoundError
+from ask_to_data.sources.csv.importer import import_csv_source
+from ask_to_data.sources.csv.types import CSVFile, ImportResult
+from ask_to_data.sources.errors import CSVImportError, SourceError, SourceNotFoundError
 from ask_to_data.sources.service import SourceService
+from ask_to_data.sources.types import CSVSourceRequest, PostgresSourceRequest
 
 pytestmark = pytest.mark.db
 
@@ -21,7 +24,7 @@ MISSING_ID = 2_000_000_000
 
 @pytest.fixture
 def service(engine: Engine) -> SourceService:
-    return SourceService(engine)
+    return SourceService(engine, get_settings())
 
 
 @pytest.fixture
@@ -39,6 +42,41 @@ def import_source(engine, clean_source):
         )
 
     return run
+
+
+# --- add_source ---------------------------------------------------------------
+
+
+def test_add_csv_cria_a_fonte_pelo_service(service, clean_source, readonly):
+    name = clean_source("teste_service_add")
+    request = CSVSourceRequest(
+        name=name, files=[CSVFile.from_bytes("itens.csv", b"id;nome\n1;a\n2;b\n")]
+    )
+
+    result = service.add_source(request)
+
+    assert service.get_source(result.source_id).name == name
+    count = readonly.execute(f"SELECT count(*) FROM {result.schema}.itens").fetchone()
+    assert count == (2,)
+
+
+def test_add_csv_usa_o_limite_das_configuracoes(engine, clean_source):
+    name = clean_source("teste_service_limite")
+    settings = get_settings().model_copy(update={"max_source_size_mb": 0})
+    request = CSVSourceRequest(
+        name=name, files=[CSVFile.from_bytes("a.csv", b"a\n1\n")]
+    )
+
+    with pytest.raises(CSVImportError, match="limite"):
+        SourceService(engine, settings).add_source(request)
+
+
+def test_add_postgres_ainda_nao_implementado(service):
+    request = PostgresSourceRequest(
+        name="x", host="localhost", database="db", user="u", password=SecretStr("p")
+    )
+    with pytest.raises(NotImplementedError):
+        service.add_source(request)
 
 
 # --- list_sources -------------------------------------------------------------

@@ -9,11 +9,8 @@ Cada arquivo é lido duas vezes, em blocos (ver parser.py): a primeira passada,
 fora da transação, decide os tipos; a segunda converte e envia ao COPY.
 """
 
-import io
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import PurePath
-from typing import BinaryIO
 
 from psycopg import Cursor, sql
 from sqlalchemy import Engine, func, select
@@ -22,7 +19,6 @@ from sqlalchemy.orm import Session
 from ask_to_data.db.models import Source, SourceImport, SourceKind
 from ask_to_data.db.session import psycopg_cursor
 from ask_to_data.sources.csv.parser import (
-    ColumnType,
     CSVLayout,
     CSVParseError,
     inspect_csv,
@@ -34,44 +30,8 @@ from ask_to_data.sources.csv.schema import (
     drop_source_schema,
     schema_name_for,
 )
+from ask_to_data.sources.csv.types import CSVFile, ImportedTable, ImportResult
 from ask_to_data.sources.errors import CSVImportError
-
-
-@dataclass(frozen=True)
-class CSVFile:
-    name: str
-    """Nome original do arquivo, como 'reclamacoes.csv'. Vira o nome da tabela."""
-    file: BinaryIO
-    """Conteúdo, com suporte a seek: é lido duas vezes. Não é fechado aqui."""
-
-    @classmethod
-    def from_bytes(cls, name: str, data: bytes) -> CSVFile:
-        return cls(name, io.BytesIO(data))
-
-    @property
-    def size(self) -> int:
-        size = self.file.seek(0, io.SEEK_END)
-        self.file.seek(0)
-        return size
-
-
-@dataclass(frozen=True)
-class ImportedTable:
-    table: str
-    file: str
-    rows: int
-    skipped_rows: int
-    column_types: dict[str, ColumnType]
-
-
-@dataclass(frozen=True)
-class ImportResult:
-    source_id: int
-    source_name: str
-    schema: str
-    version: int
-    total_bytes: int
-    tables: list[ImportedTable]
 
 
 def import_csv_source(

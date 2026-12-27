@@ -22,7 +22,10 @@ from sqlalchemy.exc import OperationalError
 
 from ask_to_data.config import Settings, get_settings
 from ask_to_data.db.engine import get_app_engine
-from ask_to_data.sources.csv.importer import CSVFile, CSVImportError, import_csv_source
+from ask_to_data.sources.csv.types import CSVFile
+from ask_to_data.sources.errors import SourceError
+from ask_to_data.sources.service import SourceService
+from ask_to_data.sources.types import CSVSourceRequest
 
 # src/ask_to_data/cli.py → raiz do projeto, onde ficam alembic.ini e migrations/.
 # Funciona com o pacote instalado em modo editável (o padrão do uv) ou rodando
@@ -109,15 +112,10 @@ def _import(args: argparse.Namespace) -> int:
     # cada um duas vezes, em blocos
     with ExitStack() as stack:
         files = [CSVFile(p.name, stack.enter_context(p.open("rb"))) for p in paths]
+        request = CSVSourceRequest(name=args.nome or folder.resolve().name, files=files)
         try:
-            result = import_csv_source(
-                get_app_engine(),
-                args.nome or folder.resolve().name,
-                files,
-                readonly_role=settings.readonly_db_user,
-                max_bytes=settings.max_source_bytes,
-            )
-        except CSVImportError as error:
+            result = SourceService(get_app_engine(), settings).add_source(request)
+        except SourceError as error:
             raise SetupError(f"importação recusada: {error}") from error
 
     elapsed = time.perf_counter() - start
