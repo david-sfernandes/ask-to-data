@@ -38,6 +38,12 @@ class ColumnStats(_CatalogModel):
     common_values_complete: bool = False
     """True se common_values tem TODOS os valores da coluna (ex.: as 27 UFs).
     Com a lista completa, o LLM sabe que não existe outro valor possível."""
+    min_value: str | None = None
+    """Menor valor visto na amostra do ANALYZE, como texto ("2025-01-01", "0.5").
+    Só em colunas de número e data, e só se a fonte permitir valores. É
+    aproximado: uma linha fora da amostra pode ter um valor menor."""
+    max_value: str | None = None
+    """Maior valor visto na amostra (mesmas regras de min_value)."""
 
 
 class Column(_CatalogModel):

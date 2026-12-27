@@ -30,7 +30,7 @@ def schema(engine: Engine, clean_source) -> str:
             (
                 "CREATE TABLE {s}.pedidos ("
                 " id bigint, co_cliente bigint REFERENCES {s}.clientes,"
-                " status text, valor numeric, codigo text)"
+                " status text, valor numeric, codigo text, criado date)"
             ),
             "CREATE TABLE {s}.segredo (x text)",
             "COMMENT ON TABLE {s}.pedidos IS 'Pedidos feitos'",
@@ -45,7 +45,7 @@ def schema(engine: Engine, clean_source) -> str:
             (
                 "INSERT INTO {s}.pedidos"
                 " SELECT g, g % 300 + 1, (ARRAY['novo','pago','enviado'])[g % 3 + 1],"
-                " g % 7, 'c' || (g % 100)"
+                " g % 12, 'c' || (g % 100), date '2024-01-01' + g % 365"
                 " FROM generate_series(1, 3000) g"
             ),
             "ANALYZE {s}.clientes",
@@ -71,6 +71,7 @@ def test_le_tabelas_colunas_e_comentarios(readonly, schema):
         "status",
         "valor",
         "codigo",
+        "criado",
     ]
     status = pedidos.column("status")
     assert status is not None
@@ -115,7 +116,7 @@ def test_valores_completos_parciais_e_ausentes(readonly, schema):
 
     # Número: estatísticas sim, lista de valores não
     valor = _stats(catalog, "pedidos", "valor")
-    assert valor.estimated_distinct == 7
+    assert valor.estimated_distinct == 12
     assert valor.common_values is None
 
 
@@ -140,3 +141,27 @@ def test_tabela_sem_analyze_vem_sem_estatisticas(engine, readonly, schema):
     assert nova is not None
     assert nova.estimated_rows is None
     assert nova.columns[0].stats is None
+
+
+def test_intervalo_de_numeros_e_datas(readonly, schema):
+    catalog = introspect(readonly, schema, include_values=True)
+
+    # valor: todos os valores estão em most_common_vals (sem histograma);
+    # comparado como número, não como texto
+    valor = _stats(catalog, "pedidos", "valor")
+    assert (valor.min_value, valor.max_value) == (
+        "0",
+        "11",
+    )  # como texto, o máximo seria "9"
+    # criado: 365 datas, a maioria no histograma (2024 é bissexto: dia 364 = 30/12)
+    criado = _stats(catalog, "pedidos", "criado")
+    assert (criado.min_value, criado.max_value) == ("2024-01-01", "2024-12-30")
+    # texto não tem intervalo
+    assert _stats(catalog, "pedidos", "status").min_value is None
+
+
+def test_sem_valores_sem_intervalo(readonly, schema):
+    catalog = introspect(readonly, schema, include_values=False)
+
+    assert _stats(catalog, "pedidos", "criado").min_value is None
+    assert _stats(catalog, "pedidos", "valor").max_value is None

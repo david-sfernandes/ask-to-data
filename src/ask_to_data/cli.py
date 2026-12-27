@@ -3,7 +3,7 @@
     ask-to-data                  prepara o banco e inicia a aplicação (= run)
     ask-to-data setup            só prepara o banco (confere a conexão, aplica migrações)
     ask-to-data import PASTA     importa uma pasta de CSVs como fonte
-    ask-to-data catalog ID       mostra o catálogo de uma fonte (o que o LLM vai ver)
+    ask-to-data catalog ID       mostra o catálogo de uma fonte, como vai no prompt
 
 O setup é idempotente: rodar de novo com tudo em dia não muda nada. Por isso o
 `run` o executa sempre antes de subir a interface.
@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from ask_to_data.catalog.render import render_catalog
 from ask_to_data.config import Settings, get_settings
 from ask_to_data.db.engine import get_app_engine
 from ask_to_data.sources.csv.types import CSVFile
@@ -172,31 +173,11 @@ def _catalog(args: argparse.Namespace) -> int:
 
     values = "com valores de exemplo" if catalog.include_values else "sem valores"
     print(
-        f"Schema {catalog.schema_name}, {values}, gerado em "
-        f"{catalog.generated_at:%d/%m/%Y %H:%M} (UTC)"
+        f"Catálogo {values}, gerado em {catalog.generated_at:%d/%m/%Y %H:%M} (UTC)."
+        " Este é o texto que vai para o prompt:\n"
     )
-    for table in catalog.tables:
-        rows = "?" if table.estimated_rows is None else f"~{table.estimated_rows}"
-        print(f"\n  {table.name} ({rows} linhas)")
-        for column in table.columns:
-            stats = column.stats
-            distinct = (
-                f"{stats.estimated_distinct} distintos"
-                if stats and stats.estimated_distinct is not None
-                else ""
-            )
-            print(f"    {column.name:30} {column.data_type:28} {distinct}")
-            if column.description and column.description != column.name:
-                print(f"      original: {column.description}")
-            if stats and stats.common_values:
-                kind = "todos" if stats.common_values_complete else "frequentes"
-                shown = ", ".join(stats.common_values[:10])
-                more = "..." if len(stats.common_values) > 10 else ""
-                print(f"      valores ({kind}): {shown}{more}")
-    if catalog.relations:
-        print("\n  Relações:")
-        for relation in catalog.relations:
-            print(f"    {relation.source} → {relation.target} ({relation.kind})")
+    # Exatamente o que o LLM recebe: conferir aqui é conferir o prompt
+    print(render_catalog(catalog), end="")
     return 0
 
 

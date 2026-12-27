@@ -12,6 +12,7 @@ Quatro consultas, cada uma para o schema inteiro (não uma por tabela):
 """
 
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import psycopg
@@ -34,6 +35,22 @@ TEXT_TYPES = {"text", "character varying", "character"}
 MAX_DISTINCT_FOR_VALUES = 200
 # Tamanho máximo da lista por coluna
 MAX_VALUES = 30
+# Tipos que ganham mínimo e máximo ("dados de 2019-01 a 2025-12"), e como
+# comparar os valores, que o pg_stats entrega como texto: número por float
+# (como texto, "10" < "9"); data e hora em ISO, que ordenam certo como texto
+NUMBER_TYPES = {
+    "smallint",
+    "integer",
+    "bigint",
+    "numeric",
+    "real",
+    "double precision",
+}
+DATE_TYPES = {
+    "date",
+    "timestamp without time zone",
+    "timestamp with time zone",
+}
 
 _COLUMNS_SQL = """
 SELECT c.table_name, c.column_name, c.data_type, c.is_nullable = 'YES',
@@ -54,15 +71,18 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'v', 'm')
 """
 
-# most_common_vals é do tipo anyarray: ::text::text[] o transforma em lista de
-# texto. Sem a opção de valores, a coluna nem é lida (vem NULL): os dados não
-# saem do banco, em vez de saírem e serem descartados.
+# most_common_vals e histogram_bounds são do tipo anyarray: ::text::text[] os
+# transforma em lista de texto. Sem a opção de valores, nem são lidos (vêm
+# NULL): os dados não saem do banco, em vez de saírem e serem descartados.
+# histogram_bounds: valores da amostra em ordem, SEM os que estão em
+# most_common_vals; o mínimo e o máximo saem dos dois juntos.
 # DISTINCT ON + inherited DESC: em tabela particionada há duas linhas por
 # coluna; fica a que considera a tabela inteira.
 _STATS_SQL = """
 SELECT DISTINCT ON (tablename, attname)
        tablename, attname, n_distinct, null_frac,
-       CASE WHEN %(include_values)s THEN most_common_vals::text::text[] END
+       CASE WHEN %(include_values)s THEN most_common_vals::text::text[] END,
+       CASE WHEN %(include_values)s THEN histogram_bounds::text::text[] END
 FROM pg_stats
 WHERE schemaname = %(schema)s
 ORDER BY tablename, attname, inherited DESC
@@ -135,8 +155,8 @@ def introspect(
 
 # --- leitura -----------------------------------------------------------------
 
-# (distintos estimados, fração de nulos, valores frequentes)
-type _RawStats = tuple[int | None, float | None, list[str] | None]
+# (distintos estimados, fração de nulos, valores frequentes, histograma)
+type _RawStats = tuple[int | None, float | None, list[str] | None, list[str] | None]
 
 
 def _read_tables(
@@ -160,7 +180,7 @@ def _read_stats(
     """(tabela, coluna) → estatísticas brutas do pg_stats."""
     result: dict[tuple[str, str], _RawStats] = {}
     params = {"schema": schema, "include_values": include_values}
-    for table, column, n_distinct, null_frac, common in conn.execute(
+    for table, column, n_distinct, null_frac, common, bounds in conn.execute(
         _STATS_SQL, params
     ):
         rows = table_info.get(table, (None, None))[0]
@@ -168,6 +188,7 @@ def _read_stats(
             _estimated_distinct(n_distinct, rows),
             null_frac,
             common,
+            bounds,
         )
     return result
 
@@ -208,7 +229,7 @@ def _column_stats(
 ) -> ColumnStats | None:
     if raw is None:  # tabela sem ANALYZE
         return None
-    distinct, null_fraction, common = raw
+    distinct, null_fraction, common, bounds = raw
 
     values: list[str] | None = None
     complete = False
@@ -230,9 +251,32 @@ def _column_stats(
             and len(values) == len(common)
         )
 
+    # Sem a opção de valores, common e bounds já vêm None da consulta
+    low, high = _value_range(data_type, [*(common or []), *(bounds or [])])
+
     return ColumnStats(
         estimated_distinct=distinct,
         null_fraction=null_fraction,
         common_values=values,
         common_values_complete=complete,
+        min_value=low,
+        max_value=high,
     )
+
+
+def _value_range(data_type: str, values: list[str]) -> tuple[str | None, str | None]:
+    """Menor e maior valor da amostra, para colunas de número e data."""
+    key: Callable[[str], float | str]
+    if data_type in NUMBER_TYPES:
+        key = float  # "NaN" vira nan, que nunca é menor nem maior: fica de fora
+        values = [v for v in values if v.lower() != "nan"]
+    elif data_type in DATE_TYPES:
+        key = str
+        # 'infinity' e '-infinity' são datas válidas no Postgres, mas não
+        # ordenam como texto; um intervalo "até infinity" também não ajuda
+        values = [v for v in values if v[:1].isdigit()]
+    else:
+        return None, None
+    if not values:
+        return None, None
+    return min(values, key=key), max(values, key=key)

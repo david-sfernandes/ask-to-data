@@ -149,4 +149,8 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
   - acima de 200 distintos (ex.: cidade): nenhuma lista.
 - Relações: chaves estrangeiras declaradas, mais as inferidas da decisão 8 (mesmo nome e tipo, ignorando nomes genéricos como `id`, `ano`, `nome`). A direção aponta para a tabela onde a coluna é mais única (distintos ÷ linhas).
 
+- Colunas de número e data ganham mínimo e máximo (o período coberto pelos dados), da amostra do `ANALYZE` (`most_common_vals` + `histogram_bounds`), sem ler a tabela. São aproximados, e também dependem da opção de valores.
+- Texto para o prompt (`catalog/render.py`): DDL (`CREATE TABLE`) com um comentário por coluna (cabeçalho original, distintos, valores como literais SQL, intervalo, "geralmente vazia" acima de 50% de nulos) e as relações no fim. Só descreve a fonte; regras de escrita do SQL ficam no prompt do nó de SQL.
+- Colunas de quantidade (ex.: `solicitacoes` da Anatel): uma regra genérica no prompt manda somar em vez de contar linhas. Se não bastar, a evolução é um resumo do catálogo por LLM, com amostra de linhas.
+
 **Não faz (MVP):** resumir catálogos grandes. A ideia futura é um resumo por LLM ou deixar o usuário escolher colunas na interface.
