@@ -3,6 +3,8 @@
     ask-to-data                  prepara o banco e inicia a aplicação (= run)
     ask-to-data setup            só prepara o banco (confere a conexão, aplica migrações)
     ask-to-data import PASTA     importa uma pasta de CSVs como fonte
+    ask-to-data connect ...      cadastra um Postgres externo como fonte (pede a senha)
+    ask-to-data gerar-chave      gera a SOURCES_SECRET_KEY (senhas de bancos externos)
     ask-to-data catalog ID       mostra o catálogo de uma fonte, como vai no prompt
     ask-to-data sources          lista as fontes cadastradas (e seus ids)
     ask-to-data ask ID "PERGUNTA"  responde a uma pergunta sobre a fonte (usa o LLM)
@@ -12,6 +14,7 @@ O setup é idempotente: rodar de novo com tudo em dia não muda nada. Por isso o
 """
 
 import argparse
+import getpass
 import subprocess
 import sys
 import time
@@ -20,7 +23,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
@@ -33,8 +36,9 @@ from ask_to_data.graph.llm import create_llm
 from ask_to_data.graph.run import answer_question
 from ask_to_data.log import configure_logging
 from ask_to_data.sources.csv.types import CSVFile
+from ask_to_data.sources.secrets import generate_key
 from ask_to_data.sources.service import SourceService
-from ask_to_data.sources.types import CSVSourceRequest
+from ask_to_data.sources.types import CSVSourceRequest, PostgresSourceRequest
 
 # src/ask_to_data/cli.py → raiz do projeto, onde ficam alembic.ini e migrations/.
 # Funciona com o pacote instalado em modo editável (o padrão do uv) ou rodando
@@ -84,6 +88,34 @@ def _parser() -> argparse.ArgumentParser:
         help="não mandar valores de exemplo das colunas ao LLM (dados sensíveis)",
     )
     import_parser.set_defaults(handler=_import)
+
+    connect_parser = commands.add_parser(
+        "connect", help="cadastra um Postgres externo como fonte (pede a senha)"
+    )
+    connect_parser.add_argument("--nome", required=True, help="nome da fonte")
+    connect_parser.add_argument("--host", required=True)
+    connect_parser.add_argument("--porta", type=int, default=5432)
+    connect_parser.add_argument("--banco", required=True, help="nome do banco")
+    connect_parser.add_argument("--usuario", required=True)
+    connect_parser.add_argument(
+        "--schema", default="public", help="schema consultado (padrão: public)"
+    )
+    connect_parser.add_argument(
+        "--ssl",
+        default="prefer",
+        choices=["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+        help="modo SSL do libpq (padrão: prefer)",
+    )
+    connect_parser.add_argument(
+        "--com-valores",
+        action="store_true",
+        help="mandar valores de exemplo das colunas ao LLM (padrão: não)",
+    )
+    connect_parser.set_defaults(handler=_connect)
+
+    commands.add_parser(
+        "gerar-chave", help="gera uma SOURCES_SECRET_KEY para o .env"
+    ).set_defaults(handler=_generate_key)
 
     catalog_parser = commands.add_parser(
         "catalog", help="mostra o catálogo de uma fonte"
@@ -191,6 +223,53 @@ def _import(args: argparse.Namespace) -> int:
     for relation in catalog.relations:
         print(f"  {relation.source} → {relation.target} ({relation.kind})")
     print(f"Detalhes: ask-to-data catalog {result.source_id}")
+    return 0
+
+
+def _connect(args: argparse.Namespace) -> int:
+    _setup(args)
+    settings = get_settings()
+    # getpass: a senha não aparece na tela nem fica no histórico do shell,
+    # como ficaria se fosse um argumento
+    password = getpass.getpass(f"Senha de {args.usuario}@{args.host}: ")
+    try:
+        request = PostgresSourceRequest(
+            name=args.nome,
+            host=args.host,
+            port=args.porta,
+            database=args.banco,
+            user=args.usuario,
+            password=SecretStr(password),
+            schema_name=args.schema,
+            sslmode=args.ssl,
+            include_values=args.com_valores,
+        )
+        print("Conectando e lendo a estrutura...", flush=True)
+        result = SourceService(get_app_engine(), settings).add_source(request)
+    except ValidationError as error:
+        raise SetupError(f"dados de conexão inválidos: {error}") from error
+    except SourceError as error:
+        raise SetupError(f"cadastro recusado: {error}") from error
+
+    print(
+        f"Fonte '{result.source_name}' (id {result.source_id}), schema "
+        f"{result.schema}: {len(result.tables)} tabela(s)"
+    )
+    for table in result.tables:
+        print(f"  {table}")
+    if result.write_privileges:
+        print(
+            "\nAviso: esta credencial pode gravar no banco. As consultas continuam "
+            "só de leitura (validador + transação READ ONLY), mas o ideal é um "
+            "usuário só de leitura."
+        )
+    print(f"Detalhes: ask-to-data catalog {result.source_id}")
+    return 0
+
+
+def _generate_key(_args: argparse.Namespace) -> int:
+    print("Coloque no .env (e guarde: trocar a chave invalida as senhas salvas):\n")
+    print(f"SOURCES_SECRET_KEY={generate_key()}")
     return 0
 
 

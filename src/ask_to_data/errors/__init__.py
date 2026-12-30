@@ -14,6 +14,8 @@ from ask_to_data.errors.query import ErrorKind, QueryError
 from ask_to_data.errors.source import (
     CSVImportError,
     CSVParseError,
+    ExternalConnectionError,
+    SecretKeyError,
     SourceError,
     SourceNotFoundError,
 )
@@ -22,7 +24,9 @@ __all__ = [
     "CSVImportError",
     "CSVParseError",
     "ErrorKind",
+    "ExternalConnectionError",
     "QueryError",
+    "SecretKeyError",
     "SourceError",
     "SourceNotFoundError",
 ]

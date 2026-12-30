@@ -177,3 +177,24 @@ Registro das escolhas do projeto e do porquê. Cada decisão tem data, contexto 
 **Testes:** cerca de 60 tentativas de burla no validador. No executor, SQL de escrita enviado direto, sem passar pelo validador, inclusive com o usuário dono das tabelas: isso prova que a segunda camada segura sozinha. Um teste de mutação confirmou que tirar o `READ ONLY` quebra o teste.
 
 **Consequências:** uma função legítima fora da lista é recusada como `invalid` e o LLM tenta outra. A lista cresce conforme a avaliação mostrar necessidade.
+
+## 15. Fonte Postgres externa: senha criptografada, um schema por fonte e leitura garantida pela aplicação (30/12/2026)
+
+**Contexto:** além de CSV, o usuário quer consultar um banco Postgres que já existe. A conexão precisa de uma senha, que fica guardada para as próximas perguntas. A credencial pode ter mais que leitura.
+
+**Decisão:**
+
+- **Senha digitada na tela e guardada criptografada** (Fernet) em `app.source_connections`, com a chave em `SOURCES_SECRET_KEY` no `.env` (`uv run ask-to-data gerar-chave`). Isso ajusta a decisão 2: as senhas da *aplicação* continuam só no `.env`; as de *bancos externos* ficam no banco, mas ilegíveis sem a chave do `.env`. A alternativa de guardar só o nome de uma variável de ambiente por fonte foi descartada porque obrigaria a editar o `.env` a cada cadastro. Trocar ou perder a chave invalida as senhas salvas: a fonte precisa ser recadastrada.
+- **Tabela separada** (`source_connections`, 1:1 com `sources`): os campos de conexão só valem para um tipo de fonte. O usuário de leitura não enxerga o schema `app` (decisão 7), então o SQL gerado não consegue ler as credenciais.
+- **Um schema por fonte** (padrão `public`): catálogo, validador e prompt continuam iguais, porque já trabalham com `catalog.schema_name`. Para outro schema, cadastra-se outra fonte.
+- **Credencial com escrita é aceita, com aviso.** A leitura é garantida pela aplicação, não pela credencial:
+  - o validador (decisão 14) só aceita SELECT e uma lista fechada de funções;
+  - o executor abre transação `READ ONLY` com `force_rollback`;
+  - a própria conexão sobe com `default_transaction_read_only=on` e `statement_timeout`.
+- **Cadastro só depois de testar:** conecta, confere se o schema existe e tem tabelas visíveis e lê o catálogo antes de gravar qualquer coisa. Falhas viram mensagens para o usuário (senha errada, banco inexistente, servidor fora do ar), sem a senha.
+- **Valores de exemplo desligados por padrão** em banco externo: só a estrutura vai ao LLM, a menos que o usuário ligue.
+- **Excluir a fonte apaga só o cadastro e a senha;** o banco externo não é tocado.
+
+**Testes:** o "banco externo" dos testes é o próprio Postgres do Docker, num schema `ext_teste` com chave estrangeira real. Cobrem o cadastro, o catálogo com a FK, a senha criptografada no banco, as falhas sem gravar nada e o fluxo do grafo. Também cobrem uma credencial com escrita: o `DELETE` é barrado pelo validador no grafo e pelo executor quando enviado direto.
+
+**Consequências:** com uma chave nova, as fontes externas antigas param de funcionar até serem recadastradas (a mensagem de erro diz isso). Sem `SOURCES_SECRET_KEY`, a aba de conexão mostra como gerar a chave em vez do formulário.

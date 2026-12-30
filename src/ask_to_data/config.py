@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     # Soma dos arquivos de uma fonte de CSV (decisão 5)
     max_source_size_mb: int = 50
 
+    # Chave Fernet que criptografa as senhas de bancos externos guardadas no
+    # banco da aplicação. Gere com: uv run ask-to-data gerar-chave
+    sources_secret_key: SecretStr | None = None
+
     llm_provider: Literal["google", "offline"] = "google"
     """offline: modelo falso, sem API (SELECT * da primeira tabela). Serve para
     testar a interface sem chave nem custo."""

@@ -87,6 +87,40 @@ class Source(Base):
         passive_deletes=True,
         lazy="raise",
     )
+    # Só para Postgres externo. lazy="raise": quem precisa carrega com
+    # selectinload (o service faz isso), sem consulta escondida
+    connection: Mapped[SourceConnection | None] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+
+
+class SourceConnection(Base):
+    """Como conectar numa fonte Postgres externa (1:1 com Source).
+
+    Tabela à parte para não encher sources de colunas que só valem para um tipo.
+    O usuário de leitura não tem acesso ao schema app (decisão 7): o SQL gerado
+    pelo LLM não consegue ler estas credenciais.
+    """
+
+    __tablename__ = "source_connections"
+
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True
+    )
+    host: Mapped[str]
+    port: Mapped[int]
+    database: Mapped[str]
+    username: Mapped[str]
+    password_encrypted: Mapped[str]
+    """Senha criptografada com SOURCES_SECRET_KEY (sources/secrets.py)."""
+    schema_name: Mapped[str]
+    """O schema que a fonte enxerga: um por fonte."""
+    sslmode: Mapped[str] = mapped_column(server_default="prefer")
+
+    source: Mapped[Source] = relationship(back_populates="connection")
 
 
 class SourceImport(Base):

@@ -22,6 +22,15 @@ class CSVImportError(SourceError):
     """A importação foi recusada; nada foi gravado no banco."""
 
 
+class ExternalConnectionError(SourceError):
+    """Não foi possível conectar ou ler o banco externo. A mensagem é para o
+    usuário e nunca inclui a senha."""
+
+
+class SecretKeyError(SourceError):
+    """SOURCES_SECRET_KEY ausente, inválida ou diferente da usada ao cadastrar."""
+
+
 class CSVParseError(ValueError):
     """O arquivo não pôde ser lido como CSV (vazio, sem cabeçalho...).
 

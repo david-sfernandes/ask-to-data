@@ -62,13 +62,16 @@ with st.sidebar:
     else:
         st.badge(settings.llm_model, icon=":material/auto_awesome:", color="violet")
 
+# As páginas ficam em views/, não em pages/: o Streamlit trata uma pasta pages/
+# ao lado do app.py como o modo antigo de navegação, e abrir /sources direto
+# (F5, favorito) rodava a página sem passar por aqui (sem a barra lateral)
 page = st.navigation(
     [
         st.Page(
-            "pages/ask.py", title="Perguntar", icon=":material/forum:", default=True
+            "views/ask.py", title="Perguntar", icon=":material/forum:", default=True
         ),
-        st.Page("pages/sources.py", title="Fontes", icon=":material/database:"),
-        st.Page("pages/history.py", title="Histórico", icon=":material/history:"),
+        st.Page("views/sources.py", title="Fontes", icon=":material/database:"),
+        st.Page("views/history.py", title="Histórico", icon=":material/history:"),
     ]
 )
 page.run()

@@ -2,7 +2,7 @@
 
 Faça perguntas em português sobre os seus dados e receba a resposta em texto, o SQL usado, a tabela de resultado e gráficos.
 
-Você escolhe uma fonte (uma pasta de CSVs importada para o Postgres), escreve algo como _"Quais as 10 empresas com mais reclamações em 2024?"_ e um LLM (Gemini) gera a consulta. O SQL é validado antes de rodar e é executado sempre por um usuário somente leitura.
+Você escolhe uma fonte (uma pasta de CSVs importada para o Postgres ou um schema de um banco Postgres que já existe), escreve algo como _"Quais as 10 empresas com mais reclamações em 2024?"_ e um LLM (Gemini) gera a consulta. O SQL é validado antes de rodar e é executado sempre por um usuário somente leitura.
 
 Roda localmente: Postgres em Docker, interface em Streamlit.
 
@@ -72,9 +72,27 @@ uv run start                  # aplica as migrações e abre a interface
 
 A interface abre em http://127.0.0.1:8501:
 
-- **Fontes**: importe CSVs (cada arquivo vira uma tabela), veja o catálogo enviado ao modelo, atualize o catálogo ou exclua a fonte.
+- **Fontes**: importe CSVs (cada arquivo vira uma tabela) ou conecte um banco Postgres, veja o catálogo enviado ao modelo, atualize o catálogo ou exclua a fonte.
 - **Perguntar**: escolha a fonte na barra lateral e pergunte. A resposta tem abas de Gráficos, Tabela (com download em CSV) e SQL.
 - **Histórico**: as últimas perguntas. Clique numa linha para ver os detalhes.
+
+### Banco Postgres externo
+
+Na aba **Conectar Postgres**, informe host, porta, banco, usuário, senha e o schema (padrão `public`). A aplicação testa a conexão e lê a estrutura antes de salvar.
+
+- **A senha fica guardada criptografada** no banco da aplicação. A chave fica só no `.env`: gere uma com `uv run ask-to-data gerar-chave` e coloque em `SOURCES_SECRET_KEY`. Se trocar ou perder a chave, as fontes externas precisam ser cadastradas de novo.
+- **Uma fonte enxerga um schema.** Para consultar outro, cadastre outra fonte.
+- **As consultas são sempre só de leitura,** mesmo que a credencial possa gravar: o validador aceita só `SELECT` e a transação é `READ ONLY`. Mesmo assim, o recomendado é um usuário só de leitura:
+
+  ```sql
+  CREATE ROLE pergunte_leitura LOGIN PASSWORD '...';
+  GRANT CONNECT ON DATABASE meu_banco TO pergunte_leitura;
+  GRANT USAGE ON SCHEMA public TO pergunte_leitura;
+  GRANT SELECT ON ALL TABLES IN SCHEMA public TO pergunte_leitura;
+  ```
+
+- **Valores de exemplo das colunas não são enviados ao modelo** por padrão em banco externo. Ligue a opção no cadastro se os dados não forem sensíveis: ela ajuda o modelo a acertar filtros.
+- **Excluir a fonte** apaga só o cadastro e a senha salva. O banco externo não é tocado.
 
 ### Sem chave da API
 
@@ -86,12 +104,14 @@ Com `LLM_PROVIDER=offline` no `.env`, um modelo falso substitui o Gemini. Ele ge
 uv run ask-to-data                    # = run: prepara o banco e abre a interface
 uv run ask-to-data setup              # só confere a conexão e aplica as migrações
 uv run ask-to-data import PASTA [--nome NOME] [--sem-valores]
+uv run ask-to-data connect --nome N --host H --banco B --usuario U [--porta 5432] [--schema public] [--ssl prefer] [--com-valores]
+uv run ask-to-data gerar-chave        # gera a SOURCES_SECRET_KEY
 uv run ask-to-data sources            # lista as fontes e seus ids
 uv run ask-to-data catalog ID [--atualizar]   # mostra o catálogo como vai no prompt
 uv run ask-to-data ask ID "PERGUNTA" [--linhas N]
 ```
 
-Importar com um nome que já existe substitui os dados da fonte.
+Importar com um nome que já existe substitui os dados da fonte. O `connect` pede a senha no terminal, para que ela não fique no histórico do shell.
 
 ## Configuração
 
@@ -107,6 +127,7 @@ Todas as variáveis ficam no `.env`. O modelo é [.env.example](.env.example).
 | `LLM_PROVIDER` | `google` | `google` (Gemini) ou `offline` |
 | `LLM_MODEL` | `gemini-3.8-flash` | Modelo do Gemini |
 | `GOOGLE_API_KEY` | — | Chave da API do Gemini |
+| `SOURCES_SECRET_KEY` | — | Chave que criptografa as senhas de bancos externos |
 
 Os logs ficam em `logs/ask-to-data.log`.
 
@@ -127,13 +148,13 @@ src/ask_to_data/
 ├── config.py        # Settings, lidas do .env
 ├── log.py           # configuração dos logs
 ├── db/              # engine, modelos SQLAlchemy (schema app)
-├── sources/         # cadastro de fontes; csv/ = leitura e importação de CSV
+├── sources/         # cadastro de fontes, conexões, senhas; csv/ = importação de CSV
 ├── catalog/         # introspecção, relações inferidas, renderização em DDL
 ├── query/           # validador (sqlglot) e executor somente leitura
 ├── graph/           # grafo LangGraph: nós, rotas, prompts, LLM
 ├── history/         # gravação e leitura do histórico de perguntas
 ├── errors/          # exceções por domínio
-└── ui/              # Streamlit: app.py, pages/, componentes
+└── ui/              # Streamlit: app.py, views/ (páginas), componentes
 migrations/          # Alembic (só o schema app)
 db/init/             # criação dos usuários do Postgres na primeira subida
 ```
@@ -142,6 +163,6 @@ O núcleo não depende da interface: a `ui/`, o CLI e os testes chamam o mesmo `
 
 ## Limitações
 
-- Fontes Postgres externas ainda não estão disponíveis: só CSV por enquanto.
+- Uma fonte Postgres enxerga um schema só. Não há `JOIN` entre schemas.
 - O histórico guarda a pergunta e o SQL, mas não as linhas do resultado.
 - A qualidade do SQL depende do modelo e de colunas com nomes claros. Perguntas ambíguas podem gerar consultas que rodam, mas que respondem a outra coisa.

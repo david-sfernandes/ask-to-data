@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 from ask_to_data.catalog.models import RelationKind
 from ask_to_data.config import get_settings
 from ask_to_data.db.models import Source, SourceCatalog, SourceImport, SourceKind
-from ask_to_data.errors import CSVImportError, SourceError, SourceNotFoundError
+from ask_to_data.errors import (
+    CSVImportError,
+    SecretKeyError,
+    SourceError,
+    SourceNotFoundError,
+)
 from ask_to_data.sources import service as service_module
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.types import CSVFile, ImportResult
@@ -72,12 +77,14 @@ def test_add_csv_usa_o_limite_das_configuracoes(engine, clean_source):
         SourceService(engine, settings).add_source(request)
 
 
-def test_add_postgres_ainda_nao_implementado(service):
+def test_add_postgres_sem_chave_recusa_antes_de_conectar(engine):
+    settings = get_settings().model_copy(update={"sources_secret_key": None})
     request = PostgresSourceRequest(
         name="x", host="localhost", database="db", user="u", password=SecretStr("p")
     )
-    with pytest.raises(NotImplementedError):
-        service.add_source(request)
+    # Os testes da fonte Postgres ficam em test_postgres_source.py
+    with pytest.raises(SecretKeyError, match="gerar-chave"):
+        SourceService(engine, settings).add_source(request)
 
 
 # --- list_sources -------------------------------------------------------------

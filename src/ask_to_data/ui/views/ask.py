@@ -31,7 +31,7 @@ if source_id is None:
             "com o SQL usado, a tabela e gráficos."
         )
         st.page_link(
-            "pages/sources.py",
+            "views/sources.py",
             label="Importar a primeira fonte",
             icon=":material/upload:",
         )
