@@ -76,10 +76,13 @@ class GraphNodes:
                 "Falha do LLM ao gerar o SQL (tentativa %s)", state.attempts + 1
             )
             return {
+                # A chamada aconteceu: conta como tentativa, para o log e a
+                # interface mostrarem o que houve
+                "attempts": state.attempts + 1,
                 "error": ErrorInfo.infrastructure(
                     "Não foi possível falar com o modelo de linguagem. "
                     "Tente de novo em instantes."
-                )
+                ),
             }
         return {
             "generated_sql": output.sql,

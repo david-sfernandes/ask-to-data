@@ -13,6 +13,9 @@ from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 
 from ask_to_data.config import Settings
 
+LLM_TIMEOUT_SECONDS = 60
+LLM_MAX_RETRIES = 2
+
 # Falhas de chamar o modelo (cota, chave inválida, rede, resposta recusada).
 # Lista explícita em vez de Exception: um bug no nosso código não deve virar
 # "não foi possível falar com o modelo".
@@ -29,5 +32,11 @@ def create_llm(settings: Settings) -> BaseChatModel:
         raise ValueError("Defina GOOGLE_API_KEY no .env para usar o LLM.")
 
     return ChatGoogleGenerativeAI(
-        model=settings.llm_model, api_key=settings.google_api_key, temperature=0
+        model=settings.llm_model,
+        api_key=settings.google_api_key,
+        temperature=0,  # SQL: a mesma pergunta deve gerar a mesma consulta
+        # Sem timeout, uma chamada travada deixa a interface girando sem fim.
+        # O padrão do cliente são 6 novas tentativas: minutos numa queda real.
+        timeout=LLM_TIMEOUT_SECONDS,
+        max_retries=LLM_MAX_RETRIES,
     )

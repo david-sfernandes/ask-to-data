@@ -4,6 +4,8 @@
     ask-to-data setup            só prepara o banco (confere a conexão, aplica migrações)
     ask-to-data import PASTA     importa uma pasta de CSVs como fonte
     ask-to-data catalog ID       mostra o catálogo de uma fonte, como vai no prompt
+    ask-to-data sources          lista as fontes cadastradas (e seus ids)
+    ask-to-data ask ID "PERGUNTA"  responde a uma pergunta sobre a fonte (usa o LLM)
 
 O setup é idempotente: rodar de novo com tudo em dia não muda nada. Por isso o
 `run` o executa sempre antes de subir a interface.
@@ -25,6 +27,9 @@ from ask_to_data.catalog.render import render_catalog
 from ask_to_data.config import Settings, get_settings
 from ask_to_data.db.engine import get_app_engine
 from ask_to_data.errors import SourceError
+from ask_to_data.graph.build import build_graph
+from ask_to_data.graph.llm import create_llm
+from ask_to_data.graph.run import answer_question
 from ask_to_data.log import configure_logging
 from ask_to_data.sources.csv.types import CSVFile
 from ask_to_data.sources.service import SourceService
@@ -82,6 +87,20 @@ def _parser() -> argparse.ArgumentParser:
         "--atualizar", action="store_true", help="lê de novo a estrutura no banco"
     )
     catalog_parser.set_defaults(handler=_catalog)
+
+    commands.add_parser("sources", help="lista as fontes cadastradas").set_defaults(
+        handler=_sources
+    )
+
+    ask_parser = commands.add_parser(
+        "ask", help="responde a uma pergunta sobre uma fonte (usa o LLM)"
+    )
+    ask_parser.add_argument("fonte", type=int, help="id da fonte (veja: sources)")
+    ask_parser.add_argument("pergunta", help="a pergunta, entre aspas")
+    ask_parser.add_argument(
+        "--linhas", type=int, default=20, help="linhas do resultado a mostrar (20)"
+    )
+    ask_parser.set_defaults(handler=_ask)
     return parser
 
 
@@ -181,6 +200,88 @@ def _catalog(args: argparse.Namespace) -> int:
     # Exatamente o que o LLM recebe: conferir aqui é conferir o prompt
     print(render_catalog(catalog), end="")
     return 0
+
+
+def _sources(_args: argparse.Namespace) -> int:
+    settings = _load_settings()
+    _check_database(settings)
+    sources = SourceService(get_app_engine(), settings).list_sources()
+    if not sources:
+        print("Nenhuma fonte cadastrada. Importe uma: ask-to-data import PASTA")
+        return 0
+    print(f"{'id':>4}  {'nome':30} {'tipo':10} atualizada em")
+    for source in sources:
+        print(
+            f"{source.id:>4}  {source.name:30} {source.kind:10} "
+            f"{source.updated_at:%d/%m/%Y %H:%M}"
+        )
+    return 0
+
+
+def _ask(args: argparse.Namespace) -> int:
+    settings = _load_settings()
+    _check_database(settings)
+    try:
+        llm = create_llm(settings)
+    except ValueError as error:  # sem GOOGLE_API_KEY
+        raise SetupError(str(error)) from error
+
+    engine = get_app_engine()
+    graph = build_graph(SourceService(engine, settings), llm, settings)
+    print("Pensando...", flush=True)
+    answer = answer_question(
+        graph,
+        engine,
+        question=args.pergunta,
+        source_id=args.fonte,
+        llm_model=settings.llm_model,
+    )
+    state = answer.state
+
+    print(f"\n{state.answer}\n")
+    if state.explanation:
+        print(f"Consulta: {state.explanation}")
+    sql = state.validated_sql or state.generated_sql
+    if sql:
+        print(f"\n{sql}\n")
+    if state.result is not None:
+        _print_table(state.result.columns, state.result.rows, args.linhas)
+        if state.result.truncated:
+            print("(resultado cortado no limite de linhas)")
+    for chart in state.charts:
+        color = f", cor={chart.color}" if chart.color else ""
+        print(f"Gráfico {chart.type}: {chart.title} (x={chart.x}, y={chart.y}{color})")
+    if state.error is not None:
+        print(f"Erro ({state.error.kind}): {state.error.message}")
+
+    log = f", log #{answer.log_id}" if answer.log_id else ""
+    print(
+        f"\n{state.attempts} tentativa(s), {answer.duration_ms / 1000:.1f}s, "
+        f"{settings.llm_model}{log}"
+    )
+    return 0 if state.error is None else 1
+
+
+def _print_table(
+    columns: list[str], rows: list[tuple[object, ...]], limit: int
+) -> None:
+    shown = [[_cell(value) for value in row] for row in rows[:limit]]
+    widths = [
+        max(len(column), *(len(row[i]) for row in shown)) if shown else len(column)
+        for i, column in enumerate(columns)
+    ]
+    print("  ".join(c.ljust(w) for c, w in zip(columns, widths, strict=True)))
+    print("  ".join("-" * w for w in widths))
+    for row in shown:
+        print("  ".join(v.ljust(w) for v, w in zip(row, widths, strict=True)))
+    if len(rows) > limit:
+        print(f"... mais {len(rows) - limit} linha(s)")
+    print()
+
+
+def _cell(value: object, max_width: int = 40) -> str:
+    text = "" if value is None else str(value)
+    return text if len(text) <= max_width else text[: max_width - 1] + "…"
 
 
 # --- passos do setup ---------------------------------------------------------

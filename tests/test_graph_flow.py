@@ -216,6 +216,7 @@ def test_llm_falha_ao_gerar_sql(run, failure):
     assert state["error"].kind == ErrorKind.INFRASTRUCTURE
     assert "modelo de linguagem" in state["answer"]
     assert state.get("validated_sql") is None
+    assert state["attempts"] == 1  # a chamada falha também conta
 
 
 @pytest.mark.parametrize(

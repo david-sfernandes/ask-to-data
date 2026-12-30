@@ -22,6 +22,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from ask_to_data.errors import ErrorKind
+
 APP_SCHEMA = "app"
 
 # Nomes previsíveis para constraints e índices. Sem isso, o Postgres inventa
@@ -126,3 +128,46 @@ class SourceCatalog(Base):
     generated_at: Mapped[datetime] = mapped_column(server_default=func.now())
     # ask_to_data.catalog.models.Catalog serializado (model_dump(mode="json"))
     catalog: Mapped[dict[str, Any]]
+
+
+class QuestionLog(Base):
+    """Uma pergunta feita ao grafo e o que aconteceu com ela.
+
+    Serve ao histórico na interface, à avaliação (que SQL o modelo gerou, em
+    quantas tentativas) e à auditoria (consultas bloqueadas por segurança).
+    Não guarda as linhas do resultado: só a contagem. Os dados continuam
+    só na fonte.
+    """
+
+    __tablename__ = "question_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # SET NULL, não CASCADE: apagar a fonte não apaga o histórico, para a
+    # auditoria de consultas bloqueadas sobreviver. O nome fica guardado à parte.
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="SET NULL"), index=True
+    )
+    source_name: Mapped[str | None]
+    question: Mapped[str]
+    generated_sql: Mapped[str | None]
+    validated_sql: Mapped[str | None]
+    explanation: Mapped[str | None]
+    attempts: Mapped[int]
+    # None = respondida sem erro
+    error_kind: Mapped[ErrorKind | None] = mapped_column(
+        Enum(
+            ErrorKind,
+            native_enum=False,
+            create_constraint=True,
+            length=20,
+            values_callable=lambda kinds: [k.value for k in kinds],
+        )
+    )
+    error_message: Mapped[str | None]
+    row_count: Mapped[int | None]
+    truncated: Mapped[bool | None]
+    answer: Mapped[str | None]
+    # Modelo usado: para comparar taxas de acerto entre modelos na avaliação
+    llm_model: Mapped[str]
+    duration_ms: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
