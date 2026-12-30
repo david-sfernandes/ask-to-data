@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Soma dos arquivos de uma fonte de CSV (decisão 5)
     max_source_size_mb: int = 50
 
+    llm_model: str = "gemini-3.8-flash"
+    google_api_key: SecretStr | None = None
+
     @property
     def max_source_bytes(self) -> int:
         return self.max_source_size_mb * 1024 * 1024
