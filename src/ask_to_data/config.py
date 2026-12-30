@@ -1,6 +1,7 @@
 """Configurações da aplicação, lidas do ambiente e do arquivo .env."""
 
 from functools import cache
+from typing import Literal
 
 from psycopg.conninfo import make_conninfo
 from pydantic import SecretStr
@@ -23,8 +24,16 @@ class Settings(BaseSettings):
     # Soma dos arquivos de uma fonte de CSV (decisão 5)
     max_source_size_mb: int = 50
 
+    llm_provider: Literal["google", "offline"] = "google"
+    """offline: modelo falso, sem API (SELECT * da primeira tabela). Serve para
+    testar a interface sem chave nem custo."""
     llm_model: str = "gemini-3.8-flash"
     google_api_key: SecretStr | None = None
+
+    @property
+    def model_label(self) -> str:
+        """Modelo que responde, como fica no histórico."""
+        return "offline" if self.llm_provider == "offline" else self.llm_model
 
     @property
     def max_source_bytes(self) -> int:

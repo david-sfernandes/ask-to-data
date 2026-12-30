@@ -12,6 +12,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 
 from ask_to_data.config import Settings
+from ask_to_data.graph.offline import OfflineChatModel
 
 LLM_TIMEOUT_SECONDS = 60
 LLM_MAX_RETRIES = 2
@@ -28,6 +29,8 @@ LLM_ERRORS: tuple[type[Exception], ...] = (
 
 
 def create_llm(settings: Settings) -> BaseChatModel:
+    if settings.llm_provider == "offline":
+        return OfflineChatModel()
     if settings.google_api_key is None:
         raise ValueError("Defina GOOGLE_API_KEY no .env para usar o LLM.")
 

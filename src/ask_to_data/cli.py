@@ -12,6 +12,7 @@ O setup é idempotente: rodar de novo com tudo em dia não muda nada. Por isso o
 """
 
 import argparse
+import subprocess
 import sys
 import time
 from contextlib import ExitStack
@@ -109,11 +110,19 @@ def _parser() -> argparse.ArgumentParser:
 
 def _run(_args: argparse.Namespace) -> int:
     _setup(_args)
-    # Etapa 4: aqui entra o Streamlit, algo como
-    #   subprocess.run(["streamlit", "run", PROJECT_ROOT / "ui" / "app.py",
-    #                   "--server.maxUploadSize", str(settings.max_source_size_mb)])
-    print("Banco pronto. A interface ainda não existe (etapa 4 do plano).")
-    return 0
+    settings = _load_settings()
+    app = PROJECT_ROOT / "src" / "ask_to_data" / "ui" / "app.py"
+    # sys.executable -m streamlit: usa o Streamlit do mesmo venv do CLI.
+    # cwd na raiz: é de lá que o Streamlit lê .streamlit/config.toml e o .env.
+    # O limite de upload do Streamlit acompanha o da fonte (padrão dele: 200 MB).
+    command_line = [
+        sys.executable, "-m", "streamlit", "run", str(app),
+        "--server.maxUploadSize", str(settings.max_source_size_mb),
+    ]  # fmt: skip
+    try:
+        return subprocess.run(command_line, cwd=PROJECT_ROOT, check=False).returncode
+    except KeyboardInterrupt:  # Ctrl+C encerra o Streamlit e volta ao terminal
+        return 0
 
 
 def _setup(_args: argparse.Namespace) -> int:
