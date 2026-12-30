@@ -7,18 +7,11 @@ from langchain_core.runnables import Runnable
 from sqlalchemy.exc import SQLAlchemyError
 
 from ask_to_data.config import Settings
-from ask_to_data.errors.ErrorInfo import ErrorInfo
-from ask_to_data.errors.ErrorKind import ErrorKind
-from ask_to_data.errors.SourceError import SourceError
+from ask_to_data.errors import SourceError
 from ask_to_data.graph.state import GraphState
+from ask_to_data.graph.types import ErrorInfo
 from ask_to_data.sources.service import SourceService
 
-logging.basicConfig(
-    filename="nodes.py",
-    filemode="a",
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +33,7 @@ class GraphNodes:
             catalog = self.service.get_catalog(state.source_id)
         except SourceError as error:
             # Mensagem de domínio, já escrita para o usuário
-            return {"error": ErrorInfo(ErrorKind.INFRASTRUCTURE, str(error))}
+            return {"error": ErrorInfo.infrastructure(str(error))}
         except SQLAlchemyError, psycopg.Error:
             # Detalhe técnico vai para o log, não para a tela
             logger.exception(

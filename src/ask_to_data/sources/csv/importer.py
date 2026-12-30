@@ -18,10 +18,9 @@ from sqlalchemy.orm import Session
 
 from ask_to_data.db.models import Source, SourceImport, SourceKind
 from ask_to_data.db.session import psycopg_cursor
-from ask_to_data.errors.CSVImportError import CSVImportError
+from ask_to_data.errors import CSVImportError, CSVParseError
 from ask_to_data.sources.csv.parser import (
     CSVLayout,
-    CSVParseError,
     inspect_csv,
     iter_chunks,
     normalize_identifier,

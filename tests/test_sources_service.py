@@ -10,9 +10,7 @@ from sqlalchemy.orm import Session
 from ask_to_data.catalog.models import RelationKind
 from ask_to_data.config import get_settings
 from ask_to_data.db.models import Source, SourceCatalog, SourceImport, SourceKind
-from ask_to_data.errors.CSVImportError import CSVImportError
-from ask_to_data.errors.SourceError import SourceError
-from ask_to_data.errors.SourceNotFoundError import SourceNotFoundError
+from ask_to_data.errors import CSVImportError, SourceError, SourceNotFoundError
 from ask_to_data.sources import service as service_module
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.types import CSVFile, ImportResult

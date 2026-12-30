@@ -9,7 +9,7 @@ from ask_to_data.catalog.relations import with_inferred_relations
 from ask_to_data.catalog.store import load_catalog, save_catalog
 from ask_to_data.config import Settings
 from ask_to_data.db.models import Source, SourceImport, SourceKind
-from ask_to_data.errors.SourceNotFoundError import SourceNotFoundError
+from ask_to_data.errors import SourceNotFoundError
 from ask_to_data.sources.connections import readonly_connection
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.schema import drop_source_schema

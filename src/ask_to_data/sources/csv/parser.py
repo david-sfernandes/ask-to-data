@@ -30,7 +30,7 @@ from typing import BinaryIO, TextIO, cast
 
 import pandas as pd
 
-from ask_to_data.errors.CSVParseError import CSVParseError
+from ask_to_data.errors import CSVParseError
 
 ENCODINGS = ("utf-8-sig", "cp1252", "latin-1")
 DELIMITERS = ";,\t|"

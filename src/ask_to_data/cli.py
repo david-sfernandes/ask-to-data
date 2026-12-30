@@ -24,7 +24,8 @@ from sqlalchemy.exc import OperationalError
 from ask_to_data.catalog.render import render_catalog
 from ask_to_data.config import Settings, get_settings
 from ask_to_data.db.engine import get_app_engine
-from ask_to_data.errors.SourceError import SourceError
+from ask_to_data.errors import SourceError
+from ask_to_data.log import configure_logging
 from ask_to_data.sources.csv.types import CSVFile
 from ask_to_data.sources.service import SourceService
 from ask_to_data.sources.types import CSVSourceRequest
@@ -41,6 +42,7 @@ class SetupError(Exception):
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    configure_logging(PROJECT_ROOT / "logs")
     try:
         return args.handler(args)
     except SetupError as error:
@@ -213,4 +215,7 @@ def _alembic_config() -> Config:
     ini = PROJECT_ROOT / "alembic.ini"
     if not ini.exists():
         raise SetupError(f"{ini} não encontrado: rode a partir do repositório.")
-    return Config(str(ini))
+    config = Config(str(ini))
+    # O logging já foi configurado pelo main(); o env.py não deve trocá-lo
+    config.attributes["configure_logger"] = False
+    return config

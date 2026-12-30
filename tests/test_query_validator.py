@@ -6,8 +6,7 @@ import pytest
 from sqlglot import exp
 
 from ask_to_data.catalog.models import Catalog, Column, Table
-from ask_to_data.errors.ErrorKind import ErrorKind
-from ask_to_data.errors.QueryError import QueryError
+from ask_to_data.errors import ErrorKind, QueryError
 from ask_to_data.query.validator import (
     _ALLOWED_FUNCTION_CLASSES,
     MAX_ROWS,

@@ -35,8 +35,7 @@ from sqlglot.optimizer.qualify_tables import qualify_tables
 from sqlglot.optimizer.scope import traverse_scope
 
 from ask_to_data.catalog.models import Catalog
-from ask_to_data.errors.ErrorKind import ErrorKind
-from ask_to_data.errors.QueryError import QueryError
+from ask_to_data.errors import ErrorKind, QueryError
 
 DIALECT = "postgres"
 MAX_ROWS = 500

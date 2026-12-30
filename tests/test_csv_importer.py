@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ask_to_data.config import get_settings
 from ask_to_data.db.models import Source, SourceImport
-from ask_to_data.errors.CSVImportError import CSVImportError
+from ask_to_data.errors import CSVImportError
 from ask_to_data.sources.csv import importer
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.schema import drop_source_schema, schema_name_for

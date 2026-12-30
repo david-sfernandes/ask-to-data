@@ -7,3 +7,5 @@ __pycache__/
 .ruff_cache/
 # Datasets baixados e recortes (gerados por scripts/)
 data/
+# Logs da aplicação (src/ask_to_data/log.py)
+logs/

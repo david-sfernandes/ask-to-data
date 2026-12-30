@@ -1,6 +1,9 @@
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+from ask_to_data.errors import ErrorKind, QueryError
 
 ChartType = Literal["bar", "line", "scatter"]
 
@@ -43,3 +46,22 @@ class SQLOutput(BaseModel):
     explanation: str = Field(
         description="Em uma ou duas frases, em português, o que a consulta faz."
     )
+
+
+@dataclass(frozen=True)
+class ErrorInfo:
+    """Erro como dado do estado do grafo (a exceção não fica no estado).
+
+    Os nós capturam a exceção e devolvem um destes; o roteamento olha o kind.
+    """
+
+    kind: ErrorKind
+    message: str
+
+    @classmethod
+    def from_error(cls, error: QueryError) -> ErrorInfo:
+        return cls(kind=error.kind, message=error.message)
+
+    @classmethod
+    def infrastructure(cls, message: str) -> ErrorInfo:
+        return cls(kind=ErrorKind.INFRASTRUCTURE, message=message)

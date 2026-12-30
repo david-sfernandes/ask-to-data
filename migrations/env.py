@@ -13,7 +13,12 @@ from ask_to_data.config import get_settings
 from ask_to_data.db.models import APP_SCHEMA, Base
 
 config = context.config
-if config.config_file_name is not None:
+# Rodando `alembic` direto no terminal, o logging vem do alembic.ini. Chamado
+# pelo nosso CLI, não: fileConfig substituiria a configuração da aplicação
+# (src/ask_to_data/log.py) e desligaria os loggers já criados.
+if config.config_file_name is not None and config.attributes.get(
+    "configure_logger", True
+):
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
