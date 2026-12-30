@@ -1,7 +1,7 @@
 [project]
 name = "ask-to-data"
 version = "0.1.0"
-description = "Add your description here"
+description = "Perguntas em português sobre os seus dados, respondidas com SQL gerado por LLM"
 readme = "README.md"
 authors = [
     { name = "David Fernandes", email = "davidsou.fer@gmail.com" }
