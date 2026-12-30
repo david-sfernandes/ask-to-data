@@ -1,0 +1,6 @@
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true       # não tenta abrir o navegador sozinho (útil no Docker)
+address = "127.0.0.1" # só a sua máquina acessa, como o Postgres
