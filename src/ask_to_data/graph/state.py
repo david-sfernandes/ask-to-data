@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 
 from ask_to_data.catalog.models import Catalog
-from ask_to_data.graph.types import ChartSpec, ErrorInfo
+from ask_to_data.errors.ErrorInfo import ErrorInfo
+from ask_to_data.graph.types import ChartSpec
 from ask_to_data.query.executor import QueryResult
 
 

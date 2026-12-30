@@ -9,7 +9,8 @@ import psycopg
 import pytest
 
 from ask_to_data.config import get_settings
-from ask_to_data.query.errors import ErrorKind, QueryError
+from ask_to_data.errors.ErrorKind import ErrorKind
+from ask_to_data.errors.QueryError import QueryError
 from ask_to_data.query.executor import execute_query
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.types import CSVFile

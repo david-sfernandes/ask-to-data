@@ -30,6 +30,8 @@ from typing import BinaryIO, TextIO, cast
 
 import pandas as pd
 
+from ask_to_data.errors.CSVParseError import CSVParseError
+
 ENCODINGS = ("utf-8-sig", "cp1252", "latin-1")
 DELIMITERS = ";,\t|"
 SNIFF_SAMPLE_CHARS = 64 * 1024
@@ -76,10 +78,6 @@ _DTYPES = {
     ColumnType.DATE: "datetime64[us]",
     ColumnType.TIMESTAMP: "datetime64[us]",
 }
-
-
-class CSVParseError(ValueError):
-    """O arquivo não pôde ser lido como CSV (vazio, sem cabeçalho...)."""
 
 
 @dataclass(frozen=True)

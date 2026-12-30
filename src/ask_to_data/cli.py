@@ -24,8 +24,8 @@ from sqlalchemy.exc import OperationalError
 from ask_to_data.catalog.render import render_catalog
 from ask_to_data.config import Settings, get_settings
 from ask_to_data.db.engine import get_app_engine
+from ask_to_data.errors.SourceError import SourceError
 from ask_to_data.sources.csv.types import CSVFile
-from ask_to_data.sources.errors import SourceError
 from ask_to_data.sources.service import SourceService
 from ask_to_data.sources.types import CSVSourceRequest
 

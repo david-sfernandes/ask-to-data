@@ -1,9 +1,6 @@
-from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
-
-from ask_to_data.query.errors import ErrorKind, QueryError
 
 ChartType = Literal["bar", "line", "scatter"]
 
@@ -46,13 +43,3 @@ class SQLOutput(BaseModel):
     explanation: str = Field(
         description="Em uma ou duas frases, em português, o que a consulta faz."
     )
-
-
-@dataclass(frozen=True)
-class ErrorInfo:
-    kind: ErrorKind
-    message: str
-
-    @classmethod
-    def from_error(cls, error: QueryError) -> ErrorInfo:
-        return cls(kind=error.kind, message=error.message)

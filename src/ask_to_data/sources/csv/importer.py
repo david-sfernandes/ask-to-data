@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from ask_to_data.db.models import Source, SourceImport, SourceKind
 from ask_to_data.db.session import psycopg_cursor
+from ask_to_data.errors.CSVImportError import CSVImportError
 from ask_to_data.sources.csv.parser import (
     CSVLayout,
     CSVParseError,
@@ -31,7 +32,6 @@ from ask_to_data.sources.csv.schema import (
     schema_name_for,
 )
 from ask_to_data.sources.csv.types import CSVFile, ImportedTable, ImportResult
-from ask_to_data.sources.errors import CSVImportError
 
 
 def import_csv_source(

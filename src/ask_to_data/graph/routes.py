@@ -1,7 +1,7 @@
 from typing import Literal
 
+from ask_to_data.errors.ErrorKind import ErrorKind
 from ask_to_data.graph.state import GraphState
-from ask_to_data.query.errors import ErrorKind
 
 MAX_ATTEMPTS = 3
 

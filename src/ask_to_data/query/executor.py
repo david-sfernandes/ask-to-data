@@ -16,7 +16,8 @@ from typing import Any, LiteralString, cast
 import psycopg
 from psycopg import errors
 
-from ask_to_data.query.errors import ErrorKind, QueryError
+from ask_to_data.errors.ErrorKind import ErrorKind
+from ask_to_data.errors.QueryError import QueryError
 from ask_to_data.query.validator import MAX_ROWS
 
 TIMEOUT_SECONDS = 10

@@ -9,11 +9,11 @@ from ask_to_data.catalog.relations import with_inferred_relations
 from ask_to_data.catalog.store import load_catalog, save_catalog
 from ask_to_data.config import Settings
 from ask_to_data.db.models import Source, SourceImport, SourceKind
+from ask_to_data.errors.SourceNotFoundError import SourceNotFoundError
 from ask_to_data.sources.connections import readonly_connection
 from ask_to_data.sources.csv.importer import import_csv_source
 from ask_to_data.sources.csv.schema import drop_source_schema
 from ask_to_data.sources.csv.types import ImportResult
-from ask_to_data.sources.errors import SourceNotFoundError
 from ask_to_data.sources.types import (
     CSVSourceRequest,
     PostgresSourceRequest,
@@ -57,10 +57,17 @@ class SourceService:
                 return self._add_postgres_source(request)
 
     def get_catalog(self, source_id: int) -> Catalog:
-        """Catálogo salvo da fonte; gera na hora se ainda não existir."""
+        """Catálogo salvo da fonte; gera na hora se a fonte ainda não tiver um."""
         with Session(self.engine) as session:
+            if session.get(Source, source_id) is None:
+                raise SourceNotFoundError(source_id)
             catalog = load_catalog(session, source_id)
-        return catalog if catalog is not None else self.refresh_catalog(source_id)
+
+        if catalog is None:
+            # Fonte importada antes do catálogo existir, ou geração que falhou
+            # depois do commit da importação (ver _add_csv_source)
+            return self.refresh_catalog(source_id)
+        return catalog
 
     def refresh_catalog(self, source_id: int) -> Catalog:
         """Lê de novo a estrutura da fonte no banco e substitui o catálogo salvo."""
