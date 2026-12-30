@@ -6,6 +6,7 @@ from ask_to_data.graph.nodes import GraphNodes
 from ask_to_data.graph.routes import (
     route_after_catalog,
     route_after_execution,
+    route_after_generation,
     route_after_validation,
 )
 from ask_to_data.graph.state import GraphState
@@ -29,7 +30,7 @@ def build_graph(service: SourceService, llm: BaseChatModel, settings: Settings):
 
     builder.add_edge(START, "load_catalog")
     builder.add_conditional_edges("load_catalog", route_after_catalog)
-    builder.add_edge("generate_query", "validate_query")
+    builder.add_conditional_edges("generate_query", route_after_generation)
     builder.add_conditional_edges("validate_query", route_after_validation)
     builder.add_conditional_edges("execute_query", route_after_execution)
     builder.add_edge("generate_response", END)

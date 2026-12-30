@@ -5,10 +5,12 @@ from typing import Any
 import psycopg
 from langchain_core.language_models.base import LanguageModelInput
 from langchain_core.runnables import Runnable
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from ask_to_data.config import Settings
 from ask_to_data.errors import ErrorKind, QueryError, SourceError
+from ask_to_data.graph.llm import LLM_ERRORS
 from ask_to_data.graph.prompt import build_answer_messages, build_sql_messages
 from ask_to_data.graph.state import GraphState
 from ask_to_data.graph.types import AnswerOutput, ErrorInfo, SQLOutput
@@ -20,6 +22,10 @@ from ask_to_data.sources.connections import readonly_connection
 from ask_to_data.sources.service import SourceService
 
 logger = logging.getLogger(__name__)
+
+FALLBACK_ANSWER = (
+    "Não consegui resumir o resultado agora; veja a tabela e a consulta abaixo."
+)
 
 
 class GraphNodes:
@@ -61,7 +67,20 @@ class GraphNodes:
             previous_sql=state.generated_sql,
             error=state.error,
         )
-        output = SQLOutput.model_validate(self.sql_llm.invoke(messages))
+        try:
+            # ValidationError: o modelo respondeu fora do formato do SQLOutput
+            # (ou não respondeu: with_structured_output devolve None)
+            output = SQLOutput.model_validate(self.sql_llm.invoke(messages))
+        except (*LLM_ERRORS, ValidationError):
+            logger.exception(
+                "Falha do LLM ao gerar o SQL (tentativa %s)", state.attempts + 1
+            )
+            return {
+                "error": ErrorInfo.infrastructure(
+                    "Não foi possível falar com o modelo de linguagem. "
+                    "Tente de novo em instantes."
+                )
+            }
         return {
             "generated_sql": output.sql,
             "explanation": output.explanation,
@@ -105,7 +124,13 @@ class GraphNodes:
         messages = build_answer_messages(
             state.question, state.validated_sql, state.explanation, state.result
         )
-        output = AnswerOutput.model_validate(self.answer_llm.invoke(messages))
+        try:
+            output = AnswerOutput.model_validate(self.answer_llm.invoke(messages))
+        except (*LLM_ERRORS, ValidationError):
+            # A consulta já deu certo: em vez de encerrar com erro, a resposta
+            # fica sem resumo e a interface mostra a tabela e o SQL normalmente
+            logger.exception("Falha do LLM ao resumir o resultado")
+            return {"answer": FALLBACK_ANSWER, "charts": []}
         return {
             "answer": output.answer,
             "charts": valid_charts(output.charts, state.result),
