@@ -65,8 +65,10 @@ As decisões de projeto e os motivos de cada uma estão em [docs/decisoes.md](do
 cp .env.example .env          # troque as senhas e, se tiver, coloque GOOGLE_API_KEY
 docker compose up -d          # Postgres 18; cria os usuários na primeira subida
 uv sync
-uv run ask-to-data            # aplica as migrações e abre a interface
+uv run start                  # aplica as migrações e abre a interface
 ```
+
+`uv run start` é um atalho para `uv run ask-to-data run` (veja a [linha de comando](#linha-de-comando)).
 
 A interface abre em http://127.0.0.1:8501:
 

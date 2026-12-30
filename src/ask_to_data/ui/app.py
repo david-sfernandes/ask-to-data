@@ -14,7 +14,9 @@ from ask_to_data.config import get_settings
 from ask_to_data.ui.resources import get_service
 
 # Tem que ser o primeiro comando st do script
-st.set_page_config(page_title="Pergunte aos Dados", page_icon="💬", layout="wide")
+st.set_page_config(
+    page_title="Pergunte aos Dados", page_icon=":material/query_stats:", layout="wide"
+)
 
 try:
     sources = get_service().list_sources()
@@ -37,7 +39,8 @@ if st.session_state.get("source_id") not in names:
     st.session_state.pop("source_id", None)
 
 with st.sidebar:
-    st.title("Pergunte aos Dados")
+    st.markdown("## :material/query_stats: Pergunte aos Dados")
+    st.caption("Perguntas em português, respondidas com SQL.")
     if sources:
         st.selectbox(
             "Fonte de dados",
@@ -50,15 +53,22 @@ with st.sidebar:
 
     settings = get_settings()
     if settings.llm_provider == "offline":
-        st.caption("Modelo: **offline** (respostas falsas, sem API)")
+        st.badge(
+            "Modelo offline",
+            icon=":material/cloud_off:",
+            color="orange",
+            help="LLM_PROVIDER=offline: respostas falsas, sem chamar a API.",
+        )
     else:
-        st.caption(f"Modelo: {settings.llm_model}")
+        st.badge(settings.llm_model, icon=":material/auto_awesome:", color="violet")
 
 page = st.navigation(
     [
-        st.Page("pages/ask.py", title="Perguntar", icon="💬", default=True),
-        st.Page("pages/sources.py", title="Fontes", icon="🗂️"),
-        st.Page("pages/history.py", title="Histórico", icon="🕘"),
+        st.Page(
+            "pages/ask.py", title="Perguntar", icon=":material/forum:", default=True
+        ),
+        st.Page("pages/sources.py", title="Fontes", icon=":material/database:"),
+        st.Page("pages/history.py", title="Histórico", icon=":material/history:"),
     ]
 )
 page.run()

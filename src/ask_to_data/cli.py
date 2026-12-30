@@ -56,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def start() -> int:
+    """`uv run start`: prepara o banco e abre a interface (o mesmo que `run`)."""
+    return main(["run"])
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ask-to-data", description=(__doc__ or "").split("\n")[0]

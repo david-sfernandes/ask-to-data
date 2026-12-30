@@ -1,6 +1,28 @@
 [browser]
 gatherUsageStats = false
 
+[client]
+toolbarMode = "minimal" # esconde o botão Deploy (app local)
+
 [server]
 headless = true       # não tenta abrir o navegador sozinho (útil no Docker)
 address = "127.0.0.1" # só a sua máquina acessa, como o Postgres
+
+# Tema: claro, com índigo como cor de destaque
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+backgroundColor = "#FAFAFC"
+secondaryBackgroundColor = "#F0F1F7"
+textColor = "#1E2235"
+borderColor = "#E2E4EE"
+showWidgetBorder = true
+baseRadius = "0.6rem"
+buttonRadius = "0.6rem"
+headingFontWeights = [700, 650, 600]
+metricValueFontSize = "1.6rem"
+chartCategoricalColors = ["#4F46E5", "#0EA5A4", "#F59E0B", "#E11D48", "#8B5CF6", "#10B981", "#64748B"]
+
+[theme.sidebar]
+backgroundColor = "#F3F4FA"
+secondaryBackgroundColor = "#FFFFFF"

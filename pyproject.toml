@@ -21,11 +21,18 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "sqlalchemy>=2.1.10",
     "sqlglot>=30.41.0",
+    # Só o Streamlit usa. O Streamlit 1.59 estende o gzip do Starlette de um
+    # jeito que quebra no Starlette 1.8+: /favicon.png dá 500 e o terminal
+    # mostra "Expected ASGI message 'http.response.start'". Tirar a trava
+    # quando um Streamlit novo corrigir.
+    "starlette<1.0",
     "streamlit>=1.59.1",
 ]
 
 [project.scripts]
 ask-to-data = "ask_to_data.cli:main"
+# Atalho como o "npm start": uv run start
+start = "ask_to_data.cli:start"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
