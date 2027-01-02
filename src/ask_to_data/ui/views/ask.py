@@ -12,7 +12,7 @@ from ask_to_data.config import get_settings
 from ask_to_data.db.engine import get_app_engine
 from ask_to_data.errors import SourceError
 from ask_to_data.graph.run import Answer, answer_question
-from ask_to_data.ui.components import render_answer
+from ask_to_data.ui.components import model_chip, render_answer
 from ask_to_data.ui.resources import get_graph, get_service
 
 # Respostas mantidas na tela por fonte: cada uma redesenha tabela e gráficos.
@@ -39,7 +39,7 @@ if source_id is None:
 
 try:
     graph = get_graph()
-except ValueError as error:  # create_llm sem chave
+except ValueError as error:  # create_llm: falta chave ou LLM_MODEL no .env
     st.error(str(error), icon=":material/key_off:")
     st.caption(
         "Para testar sem API, use LLM_PROVIDER=offline no .env e reinicie a aplicação."
@@ -87,9 +87,13 @@ def suggestions(catalog: Catalog | None) -> list[str]:
     return texts
 
 
-# O chat_input fica sempre no rodapé, onde quer que seja chamado; lido aqui
-# para a caixa de boas-vindas sumir já no rerun em que a pergunta chega
-typed = st.chat_input("Pergunte algo sobre os dados...")
+# st.bottom: o rodapé fixo da página, com a caixa de pergunta e, logo abaixo,
+# o modelo que vai responder. Lido aqui para a caixa de boas-vindas sumir já
+# no rerun em que a pergunta chega.
+settings = get_settings()
+with st.bottom:
+    typed = st.chat_input("Pergunte algo sobre os dados...")
+    model_chip(settings.llm_provider, settings.model_label)
 question = (typed or st.session_state.pop("pending_question", None) or "").strip()
 
 if not turns and not question:
@@ -121,7 +125,7 @@ if question:
                 get_app_engine(),
                 question=question,
                 source_id=source_id,
-                llm_model=get_settings().model_label,
+                llm_model=settings.model_label,
             )
         turns.append(answer)
         del turns[:-MAX_TURNS]

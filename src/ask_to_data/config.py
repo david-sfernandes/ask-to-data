@@ -8,6 +8,12 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
+type LLMProvider = Literal["google", "openai", "offline"]
+
+# Modelo usado quando LLM_MODEL está vazio. Sem entrada para openai: de
+# propósito, o usuário escolhe (o modelo define o custo).
+DEFAULT_MODELS: dict[str, str] = {"google": "gemini-3.8-flash"}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -28,16 +34,27 @@ class Settings(BaseSettings):
     # banco da aplicação. Gere com: uv run ask-to-data gerar-chave
     sources_secret_key: SecretStr | None = None
 
-    llm_provider: Literal["google", "offline"] = "google"
-    """offline: modelo falso, sem API (SELECT * da primeira tabela). Serve para
-    testar a interface sem chave nem custo."""
-    llm_model: str = "gemini-3.8-flash"
-    google_api_key: SecretStr | None = None
+    llm_provider: LLMProvider = "google"
+    """google: Gemini; openai: GPT; offline: modelo falso, sem API (SELECT * da
+    primeira tabela), para testar a interface sem chave nem custo."""
+    llm_model: str | None = None
+    """Vazio: o padrão do provedor (DEFAULT_MODELS). O OpenAI não tem padrão:
+    o modelo define o custo, então quem escolhe é você."""
+    llm_api_key: SecretStr | None = None
+    """Chave da API do provedor em LLM_PROVIDER (Gemini ou OpenAI). Uma só
+    variável: trocar de provedor é trocar provedor, modelo e chave juntos."""
+
+    @property
+    def model_name(self) -> str | None:
+        """O modelo que vai responder; None se o provedor exige LLM_MODEL."""
+        if self.llm_provider == "offline":
+            return "offline"
+        return self.llm_model or DEFAULT_MODELS.get(self.llm_provider)
 
     @property
     def model_label(self) -> str:
-        """Modelo que responde, como fica no histórico."""
-        return "offline" if self.llm_provider == "offline" else self.llm_model
+        """Modelo que responde, como fica no histórico e na tela."""
+        return self.model_name or "modelo não definido"
 
     @property
     def max_source_bytes(self) -> int:

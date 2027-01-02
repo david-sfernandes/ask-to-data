@@ -60,7 +60,7 @@ with st.sidebar:
             help="LLM_PROVIDER=offline: respostas falsas, sem chamar a API.",
         )
     else:
-        st.badge(settings.llm_model, icon=":material/auto_awesome:", color="violet")
+        st.badge(settings.model_label, icon=":material/auto_awesome:", color="violet")
 
 # As páginas ficam em views/, não em pages/: o Streamlit trata uma pasta pages/
 # ao lado do app.py como o modo antigo de navegação, e abrir /sources direto

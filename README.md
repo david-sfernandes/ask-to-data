@@ -2,7 +2,7 @@
 
 Faça perguntas em português sobre os seus dados e receba a resposta em texto, o SQL usado, a tabela de resultado e gráficos.
 
-Você escolhe uma fonte (uma pasta de CSVs importada para o Postgres ou um schema de um banco Postgres que já existe), escreve algo como _"Quais as 10 empresas com mais reclamações em 2024?"_ e um LLM (Gemini) gera a consulta. O SQL é validado antes de rodar e é executado sempre por um usuário somente leitura.
+Você escolhe uma fonte (uma pasta de CSVs importada para o Postgres ou um schema de um banco Postgres que já existe), escreve algo como _"Quais as 10 empresas com mais reclamações em 2024?"_ e um LLM (Gemini ou GPT, à sua escolha) gera a consulta. O SQL é validado antes de rodar e é executado sempre por um usuário somente leitura.
 
 Roda localmente: Postgres em Docker, interface em Streamlit.
 
@@ -57,12 +57,12 @@ As decisões de projeto e os motivos de cada uma estão em [docs/decisoes.md](do
 
 - [uv](https://docs.astral.sh/uv/), que instala o Python 3.14 se for preciso
 - Docker com Compose
-- Uma chave da API do Gemini. Opcional: sem ela, use o modo offline (veja abaixo).
+- Uma chave da API do Gemini ou da OpenAI. Opcional: sem ela, use o modo offline (veja abaixo).
 
 ## Começando
 
 ```bash
-cp .env.example .env          # troque as senhas e, se tiver, coloque GOOGLE_API_KEY
+cp .env.example .env          # troque as senhas e configure o modelo (veja abaixo)
 docker compose up -d          # Postgres 18; cria os usuários na primeira subida
 uv sync
 uv run start                  # aplica as migrações e abre a interface
@@ -94,9 +94,26 @@ Na aba **Conectar Postgres**, informe host, porta, banco, usuário, senha e o sc
 - **Valores de exemplo das colunas não são enviados ao modelo** por padrão em banco externo. Ligue a opção no cadastro se os dados não forem sensíveis: ela ajuda o modelo a acertar filtros.
 - **Excluir a fonte** apaga só o cadastro e a senha salva. O banco externo não é tocado.
 
+### Escolhendo o modelo
+
+O provedor e o modelo vêm do `.env`, e a tela mostra qual está em uso logo abaixo da caixa de pergunta.
+
+```bash
+# Gemini: LLM_MODEL vazio usa o padrão (gemini-3.8-flash)
+LLM_PROVIDER=google
+LLM_API_KEY=chave-do-gemini
+
+# GPT: LLM_MODEL é obrigatório, porque o modelo define o custo
+LLM_PROVIDER=openai
+LLM_MODEL=nome-do-modelo
+LLM_API_KEY=chave-da-openai
+```
+
+Depois de mudar o `.env`, reinicie a aplicação.
+
 ### Sem chave da API
 
-Com `LLM_PROVIDER=offline` no `.env`, um modelo falso substitui o Gemini. Ele gera um `SELECT * ... LIMIT 20` na primeira tabela da fonte e uma resposta fixa. Serve para testar a interface e o fluxo inteiro (validação, execução, histórico) sem custo.
+Com `LLM_PROVIDER=offline` no `.env`, um modelo falso substitui o LLM. Ele gera um `SELECT * ... LIMIT 20` na primeira tabela da fonte e uma resposta fixa. Serve para testar a interface e o fluxo inteiro (validação, execução, histórico) sem custo.
 
 ## Linha de comando
 
@@ -124,9 +141,9 @@ Todas as variáveis ficam no `.env`. O modelo é [.env.example](.env.example).
 | `APP_DB_USER` / `APP_DB_PASSWORD` | — | Usuário da aplicação: metadados e importação |
 | `READONLY_DB_USER` / `READONLY_DB_PASSWORD` | — | Usuário que executa o SQL gerado |
 | `MAX_SOURCE_SIZE_MB` | `50` | Tamanho máximo de uma fonte (soma dos CSVs) |
-| `LLM_PROVIDER` | `google` | `google` (Gemini) ou `offline` |
-| `LLM_MODEL` | `gemini-3.8-flash` | Modelo do Gemini |
-| `GOOGLE_API_KEY` | — | Chave da API do Gemini |
+| `LLM_PROVIDER` | `google` | `google` (Gemini), `openai` (GPT) ou `offline` |
+| `LLM_MODEL` | vazio | Modelo. Vazio usa `gemini-3.8-flash` no Gemini; obrigatório no GPT |
+| `LLM_API_KEY` | — | Chave da API do provedor escolhido (Gemini ou OpenAI) |
 | `SOURCES_SECRET_KEY` | — | Chave que criptografa as senhas de bancos externos |
 
 Os logs ficam em `logs/ask-to-data.log`.

@@ -316,7 +316,7 @@ def _ask(args: argparse.Namespace) -> int:
     _check_database(settings)
     try:
         llm = create_llm(settings)
-    except ValueError as error:  # sem GOOGLE_API_KEY
+    except ValueError as error:  # falta chave ou LLM_MODEL no .env
         raise SetupError(str(error)) from error
 
     engine = get_app_engine()
@@ -327,7 +327,7 @@ def _ask(args: argparse.Namespace) -> int:
         engine,
         question=args.pergunta,
         source_id=args.fonte,
-        llm_model=settings.llm_model,
+        llm_model=settings.model_label,
     )
     state = answer.state
 
@@ -350,7 +350,7 @@ def _ask(args: argparse.Namespace) -> int:
     log = f", log #{answer.log_id}" if answer.log_id else ""
     print(
         f"\n{state.attempts} tentativa(s), {answer.duration_ms / 1000:.1f}s, "
-        f"{settings.llm_model}{log}"
+        f"{settings.model_label}{log}"
     )
     return 0 if state.error is None else 1
 
